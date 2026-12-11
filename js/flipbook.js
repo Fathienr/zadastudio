@@ -1,0 +1,825 @@
+/* ZADA Yearbook — Self-Hosted 3D PDF Flipbook Engine
+   Uses local pdfjs-dist (byte-range streaming, disableAutoFetch: true, 64KB chunks)
+   and StPageFlip for 3D page-curl physics with bounded LRU canvas cache (~12 pages),
+   high-DPI zoom + drag-pan, page jump, fullscreen stage, and Original PDF download. */
+
+(function () {
+  const MAX_CACHED_PAGES = 12;
+  const ZOOM_LEVELS = [1, 1.4, 1.8];
+  const RANGE_CHUNK_SIZE = 65536;
+
+  let pdfjsPromise = null;
+  async function loadPdfJs() {
+    if (!pdfjsPromise) {
+      pdfjsPromise = import('/vendor/pdfjs/build/pdf.min.mjs').then((lib) => {
+        lib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/build/pdf.worker.min.mjs';
+        return lib;
+      });
+    }
+    return pdfjsPromise;
+  }
+
+  function detectSourceType(url) {
+    if (!url || typeof url !== 'string') return 'empty';
+    const trimmed = url.trim();
+    if (!trimmed || trimmed.includes('/example/')) return 'empty';
+    try {
+      const parsed = new URL(trimmed);
+      const host = parsed.hostname.toLowerCase();
+      if (host === 'anyflip.com' || host.endsWith('.anyflip.com')) {
+        return 'anyflip';
+      }
+      return 'pdf';
+    } catch {
+      return 'empty';
+    }
+  }
+
+  function buildProxyUrl(rawUrl, { download = false, fileName = 'ZADA-Yearbook' } = {}) {
+    const params = new URLSearchParams();
+    params.set('url', rawUrl);
+    if (download) {
+      params.set('download', '1');
+      params.set('name', fileName);
+    }
+    return `/api/pdf-proxy?${params.toString()}`;
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes || !Number.isFinite(bytes)) return '';
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  class ZadaFlipbookInstance {
+    constructor(container, options) {
+      this.container = container;
+      this.pdfUrl = options.pdfUrl;
+      this.title = options.title || 'Buku Tahunan ZADA';
+      this.fileName = options.fileName || 'ZADA-Yearbook';
+      this.expectedPages = Number(options.expectedPages) || 0;
+      this.expectedSizeBytes = Number(options.expectedSizeBytes) || 0;
+
+      this.pdfDoc = null;
+      this.totalPages = 0;
+      this.currentPage = 1; // 1-indexed
+      this.zoomIdx = 0;
+      this.isFullscreen = false;
+      this.pageAspect = 0.707; // default A4 portrait ratio (w/h), updated from page 1
+      this.pageFlip = null;
+      this.pageElements = [];
+      this.lruCache = new Map(); // pageNum -> { scale, canvas }
+      this.inFlightRenders = new Map(); // pageNum -> { task, scale }
+      this.destroyed = false;
+
+      this._buildSkeletonUI();
+      this._bindControls();
+    }
+
+    _buildSkeletonUI() {
+      const downloadHref = buildProxyUrl(this.pdfUrl, {
+        download: true,
+        fileName: this.fileName,
+      });
+
+      this.container.innerHTML = `
+        <div class="zada-flip-shell" tabindex="0">
+          <div class="frame-bar zada-flip-topbar">
+            <div class="zada-flip-topbar-left">
+              <span class="zada-flip-brand">ZADA Flipbook</span>
+              <span class="zada-flip-sep" aria-hidden="true">&middot;</span>
+              <span class="zada-flip-meta" data-role="meta-info">${
+                this.expectedPages ? `${this.expectedPages} Halaman` : 'Memuat dokumen'
+              }${this.expectedSizeBytes ? ` &middot; ${formatBytes(this.expectedSizeBytes)}` : ''}</span>
+            </div>
+            <div class="zada-flip-topbar-actions">
+              <a class="zada-flip-tool-btn" href="${downloadHref}" download="${escapeHtml(this.fileName)}.pdf" title="Unduh file PDF asli">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Unduh PDF</span>
+              </a>
+              <button type="button" class="zada-flip-tool-btn" data-action="fullscreen" title="Mode Layar Penuh">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                <span data-role="fs-label">Layar Penuh</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="zada-flip-viewport" data-role="viewport">
+            <div class="zada-flip-loading" data-role="loading">
+              <div class="zada-flip-spinner"></div>
+              <p data-role="loading-text">Membuka buku tahunan&hellip;</p>
+            </div>
+
+            <div class="zada-flip-error" data-role="error" style="display:none;">
+              <p class="zada-flip-error-title">Gagal memuat buku tahunan</p>
+              <p class="zada-flip-error-msg" data-role="error-msg"></p>
+              <div class="zada-flip-error-actions">
+                <button type="button" class="btn btn-primary btn-sm" data-action="retry">Coba Lagi</button>
+                <a class="btn btn-outline btn-sm" href="${escapeHtml(this.pdfUrl)}" target="_blank" rel="noopener">Buka Tautan Sumber</a>
+              </div>
+            </div>
+
+            <div class="zada-flip-zoom-frame" data-role="zoom-frame" style="display:none;">
+              <div class="zada-flip-book" data-role="book"></div>
+              <div class="zada-flip-pan-shield" data-role="pan-shield" style="display:none;" title="Seret untuk menggeser tampilan zoom"></div>
+            </div>
+          </div>
+
+          <div class="zada-flip-controls" data-role="controls">
+            <div class="zada-flip-nav-group">
+              <button type="button" class="zada-flip-ctrl-btn" data-action="prev" disabled aria-label="Halaman sebelumnya">
+                <span aria-hidden="true">&lsaquo;</span>
+                <span>Sebelumnya</span>
+              </button>
+
+              <form class="zada-flip-jump-form" data-role="jump-form">
+                <label class="zada-flip-jump-label">
+                  <span>Hal</span>
+                  <input type="number" min="1" value="1" class="zada-flip-jump-input" data-role="page-input" aria-label="Nomor halaman" />
+                  <span class="zada-flip-total" data-role="page-total">/ &mdash;</span>
+                </label>
+              </form>
+
+              <button type="button" class="zada-flip-ctrl-btn" data-action="next" disabled aria-label="Halaman berikutnya">
+                <span>Berikutnya</span>
+                <span aria-hidden="true">&rsaquo;</span>
+              </button>
+            </div>
+
+            <div class="zada-flip-zoom-group">
+              <button type="button" class="zada-flip-icon-btn" data-action="zoom-out" disabled aria-label="Perkecil">&minus;</button>
+              <button type="button" class="zada-flip-zoom-readout" data-action="zoom-cycle" title="Klik untuk ubah perbesaran">100%</button>
+              <button type="button" class="zada-flip-icon-btn" data-action="zoom-in" disabled aria-label="Perbesar">+</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      this.shellEl = this.container.querySelector('.zada-flip-shell');
+      this.metaEl = this.container.querySelector('[data-role="meta-info"]');
+      this.viewportEl = this.container.querySelector('[data-role="viewport"]');
+      this.loadingEl = this.container.querySelector('[data-role="loading"]');
+      this.loadingTextEl = this.container.querySelector('[data-role="loading-text"]');
+      this.errorEl = this.container.querySelector('[data-role="error"]');
+      this.errorMsgEl = this.container.querySelector('[data-role="error-msg"]');
+      this.zoomFrameEl = this.container.querySelector('[data-role="zoom-frame"]');
+      this.bookEl = this.container.querySelector('[data-role="book"]');
+      this.panShieldEl = this.container.querySelector('[data-role="pan-shield"]');
+      this.prevBtn = this.container.querySelector('[data-action="prev"]');
+      this.nextBtn = this.container.querySelector('[data-action="next"]');
+      this.pageInputEl = this.container.querySelector('[data-role="page-input"]');
+      this.pageTotalEl = this.container.querySelector('[data-role="page-total"]');
+      this.zoomOutBtn = this.container.querySelector('[data-action="zoom-out"]');
+      this.zoomReadoutBtn = this.container.querySelector('[data-action="zoom-cycle"]');
+      this.zoomInBtn = this.container.querySelector('[data-action="zoom-in"]');
+      this.fsBtn = this.container.querySelector('[data-action="fullscreen"]');
+      this.fsLabelEl = this.container.querySelector('[data-role="fs-label"]');
+      this.jumpFormEl = this.container.querySelector('[data-role="jump-form"]');
+    }
+
+    _bindControls() {
+      this.prevBtn.addEventListener('click', () => this.prevPage());
+      this.nextBtn.addEventListener('click', () => this.nextPage());
+
+      this.jumpFormEl.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const target = parseInt(this.pageInputEl.value, 10);
+        if (!Number.isNaN(target)) {
+          this.goToPage(target);
+        }
+      });
+
+      this.pageInputEl.addEventListener('change', () => {
+        const target = parseInt(this.pageInputEl.value, 10);
+        if (!Number.isNaN(target)) {
+          this.goToPage(target);
+        }
+      });
+
+      this.zoomOutBtn.addEventListener('click', () => this.setZoomIndex(this.zoomIdx - 1));
+      this.zoomInBtn.addEventListener('click', () => this.setZoomIndex(this.zoomIdx + 1));
+      this.zoomReadoutBtn.addEventListener('click', () => {
+        const nextIdx = (this.zoomIdx + 1) % ZOOM_LEVELS.length;
+        this.setZoomIndex(nextIdx);
+      });
+
+      this.fsBtn.addEventListener('click', () => this.toggleFullscreen());
+
+      const retryBtn = this.container.querySelector('[data-action="retry"]');
+      if (retryBtn) {
+        retryBtn.addEventListener('click', () => this.init());
+      }
+
+      // Keyboard navigation when focused or fullscreen
+      this._onKeyDown = (e) => {
+        if (this.destroyed) return;
+        const activeInside = this.shellEl.contains(document.activeElement);
+        if (!activeInside && !this.isFullscreen) return;
+        if (document.activeElement === this.pageInputEl) return;
+
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          this.prevPage();
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          this.nextPage();
+        } else if (e.key === 'Escape' && this.isFullscreen) {
+          e.preventDefault();
+          this.toggleFullscreen(false);
+        }
+      };
+      document.addEventListener('keydown', this._onKeyDown);
+
+      // Native fullscreenchange sync
+      this._onFsChange = () => {
+        const fsActive = document.fullscreenElement === this.shellEl;
+        if (!fsActive && this.isFullscreen && !this._usingCssFullscreen) {
+          this._applyFullscreenState(false);
+        }
+      };
+      document.addEventListener('fullscreenchange', this._onFsChange);
+
+      // Drag-to-pan on zoomed view
+      let isPanning = false;
+      let startX = 0;
+      let startY = 0;
+      let startScrollLeft = 0;
+      let startScrollTop = 0;
+
+      this.panShieldEl.addEventListener('pointerdown', (e) => {
+        if (this.zoomIdx === 0) return;
+        isPanning = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        startScrollLeft = this.viewportEl.scrollLeft;
+        startScrollTop = this.viewportEl.scrollTop;
+        this.panShieldEl.classList.add('is-grabbing');
+        this.panShieldEl.setPointerCapture(e.pointerId);
+      });
+
+      this.panShieldEl.addEventListener('pointermove', (e) => {
+        if (!isPanning) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        this.viewportEl.scrollLeft = startScrollLeft - dx;
+        this.viewportEl.scrollTop = startScrollTop - dy;
+      });
+
+      const endPan = () => {
+        if (!isPanning) return;
+        isPanning = false;
+        this.panShieldEl.classList.remove('is-grabbing');
+      };
+      this.panShieldEl.addEventListener('pointerup', endPan);
+      this.panShieldEl.addEventListener('pointercancel', endPan);
+
+      // Resize handling
+      let resizeTimer = null;
+      this._resizeObserver = new ResizeObserver(() => {
+        if (this.destroyed || !this.pageFlip) return;
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => this._recalibrateStage(), 180);
+      });
+      this._resizeObserver.observe(this.viewportEl);
+    }
+
+    async init() {
+      if (this.destroyed) return;
+      this.errorEl.style.display = 'none';
+      this.loadingEl.style.display = 'flex';
+      this.loadingTextEl.textContent = 'Menghubungkan ke dokumen PDF…';
+
+      try {
+        const pdfjsLib = await loadPdfJs();
+        const proxyUrl = buildProxyUrl(this.pdfUrl);
+
+        // Quick preflight check to surface clear proxy errors (e.g. private Drive link)
+        const probe = await fetch(proxyUrl, {
+          method: 'GET',
+          headers: { Range: 'bytes=0-1023' },
+        });
+        if (!probe.ok && probe.status !== 206) {
+          let errMsg = `Gagal mengakses PDF (HTTP ${probe.status}).`;
+          try {
+            const j = await probe.json();
+            if (j && j.error) errMsg = j.error;
+          } catch {}
+          throw new Error(errMsg);
+        }
+        try {
+          await probe.body?.cancel();
+        } catch {}
+
+        this.loadingTextEl.textContent = 'Memuat indeks halaman…';
+        const loadingTask = pdfjsLib.getDocument({
+          url: proxyUrl,
+          rangeChunkSize: RANGE_CHUNK_SIZE,
+          disableAutoFetch: true,
+          disableStream: false,
+          cMapUrl: '/vendor/pdfjs/cmaps/',
+          cMapPacked: true,
+          standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
+          wasmUrl: '/vendor/pdfjs/wasm/',
+        });
+
+        this.pdfDoc = await loadingTask.promise;
+        if (this.destroyed) return;
+
+        this.totalPages = this.pdfDoc.numPages;
+        this.pageInputEl.max = String(this.totalPages);
+        this.pageTotalEl.textContent = `/ ${this.totalPages}`;
+
+        const sizeNote = this.expectedSizeBytes
+          ? ` · ${formatBytes(this.expectedSizeBytes)}`
+          : '';
+        this.metaEl.textContent = `${this.totalPages} Halaman${sizeNote}`;
+
+        // Detect real aspect ratio from cover page 1
+        const page1 = await this.pdfDoc.getPage(1);
+        const vp1 = page1.getViewport({ scale: 1 });
+        if (vp1.width > 0 && vp1.height > 0) {
+          this.pageAspect = vp1.width / vp1.height;
+        }
+
+        this._initFlipStage();
+        this.loadingEl.style.display = 'none';
+        this.zoomFrameEl.style.display = 'flex';
+        this._updateControlStates();
+
+        // Render initial visible spread immediately
+        await this._renderWindowAround(1);
+      } catch (err) {
+        console.error('[ZadaFlipbook] init error:', err);
+        this.loadingEl.style.display = 'none';
+        this.zoomFrameEl.style.display = 'none';
+        this.errorMsgEl.textContent =
+          err && err.message
+            ? err.message
+            : 'Dokumen PDF tidak dapat dimuat saat ini. Periksa tautan sumber.';
+        this.errorEl.style.display = 'flex';
+      }
+    }
+
+    _computePageDimensions() {
+      const vpW = Math.max(this.viewportEl.clientWidth - 40, 280);
+      const vpH = Math.max(this.viewportEl.clientHeight - 36, 260);
+      const zoom = ZOOM_LEVELS[this.zoomIdx];
+
+      // Always fit 2 pages side-by-side inside the viewport for inner spreads
+      const maxSingleW = Math.floor(vpW / 2);
+      let pageH = vpH;
+      let pageW = Math.round(pageH * this.pageAspect);
+      if (pageW > maxSingleW) {
+        pageW = maxSingleW;
+        pageH = Math.round(pageW / this.pageAspect);
+      }
+
+      pageW = Math.max(135, Math.round(pageW * zoom));
+      pageH = Math.max(185, Math.round(pageH * zoom));
+      return { pageW, pageH };
+    }
+
+    _initFlipStage() {
+      if (this.pageFlip) {
+        try {
+          this.pageFlip.destroy();
+        } catch {}
+        this.pageFlip = null;
+      }
+
+      // StPageFlip.destroy() removes the target block element from DOM, so recreate it cleanly
+      if (!this.bookEl || !this.bookEl.parentNode) {
+        const freshBook = document.createElement('div');
+        freshBook.className = 'zada-flip-book';
+        freshBook.setAttribute('data-role', 'book');
+        this.zoomFrameEl.insertBefore(freshBook, this.panShieldEl);
+        this.bookEl = freshBook;
+      }
+
+      this.bookEl.innerHTML = '';
+      this.pageElements = [];
+      this.lruCache.clear();
+
+      for (let p = 1; p <= this.totalPages; p++) {
+        const pageDiv = document.createElement('div');
+        pageDiv.className = 'zada-flip-page';
+        pageDiv.dataset.page = String(p);
+        if (p === 1 || p === this.totalPages) {
+          pageDiv.dataset.density = 'hard';
+        }
+        pageDiv.innerHTML = `
+          <div class="zada-flip-page-placeholder">
+            <span class="zada-flip-page-num">${p}</span>
+            <span class="zada-flip-page-hint">Memuat halaman&hellip;</span>
+          </div>
+        `;
+        this.bookEl.appendChild(pageDiv);
+        this.pageElements.push(pageDiv);
+      }
+
+      const { pageW, pageH } = this._computePageDimensions();
+
+      if (!window.St || !window.St.PageFlip) {
+        throw new Error('Library StPageFlip belum termuat.');
+      }
+
+      this.pageFlip = new window.St.PageFlip(this.bookEl, {
+        width: pageW,
+        height: pageH,
+        size: 'fixed',
+        minWidth: 135,
+        maxWidth: 1600,
+        minHeight: 185,
+        maxHeight: 2000,
+        maxShadowOpacity: 0.72,
+        showCover: true,
+        mobileScrollSupport: true,
+        usePortrait: false,
+        flippingTime: 520,
+        swipeDistance: 10,
+        showPageCorners: false,
+        disableFlipByClick: false,
+        drawShadow: true,
+        startZIndex: 2,
+        startPage: Math.max(0, this.currentPage - 1),
+      });
+
+      this.pageFlip.loadFromHTML(this.pageElements);
+      this._patchFlipSensitivity();
+
+      const zoom = ZOOM_LEVELS[this.zoomIdx];
+      this.zoomFrameEl.style.minWidth = zoom > 1 ? `${pageW * 2 + 40}px` : '';
+      this.zoomFrameEl.style.minHeight = zoom > 1 ? `${pageH + 36}px` : '';
+      this._syncBookSpreadClasses(this.currentPage);
+
+      this.pageFlip.on('flip', (e) => {
+        const newPage = (Number(e.data) || 0) + 1;
+        this.currentPage = Math.min(Math.max(1, newPage), this.totalPages);
+        this._syncBookSpreadClasses(this.currentPage);
+        this._updateControlStates();
+        this._renderWindowAround(this.currentPage);
+      });
+
+      this.pageFlip.on('changeState', (e) => {
+        // When user starts folding or flipping off the cover, glide into full 2-page spread position immediately
+        if (this.currentPage === 1 && (e.data === 'flipping' || e.data === 'user_fold')) {
+          this.bookEl.classList.remove('is-cover-front', 'is-cover-back');
+          this.bookEl.classList.add('is-spread');
+        } else if (e.data === 'read') {
+          this._syncBookSpreadClasses(this.currentPage);
+        }
+      });
+    }
+
+    _patchFlipSensitivity() {
+      const ctrl = this.pageFlip && typeof this.pageFlip.getFlipController === 'function'
+        ? this.pageFlip.getFlipController()
+        : null;
+      if (!ctrl || ctrl._zadaPatched) return;
+      ctrl._zadaPatched = true;
+
+      const origStart = ctrl.start.bind(ctrl);
+      ctrl.start = function (point) {
+        const ok = origStart(point);
+        if (ok && this.render && typeof this.render.convertToPage === 'function') {
+          this._zadaStartPageX = this.render.convertToPage(point).x;
+        } else {
+          this._zadaStartPageX = null;
+        }
+        return ok;
+      };
+
+      ctrl.stopMove = function () {
+        if (this.calc === null) return;
+        const pos = this.calc.getPosition();
+        const bounds = this.getBoundsRect();
+        const cornerY = this.calc.getCorner() === 'bottom' ? bounds.height : 0;
+        const startX = typeof this._zadaStartPageX === 'number' ? this._zadaStartPageX : bounds.pageWidth;
+        const movedInward = startX - pos.x;
+
+        // Complete the page turn if dragged inward by >= 16px or past 86% of outer edge
+        if (pos.x <= bounds.pageWidth * 0.86 || movedInward >= 16) {
+          this.animateFlippingTo(pos, { x: -bounds.pageWidth, y: cornerY }, true);
+        } else {
+          this.animateFlippingTo(pos, { x: bounds.pageWidth, y: cornerY }, false);
+        }
+      };
+    }
+
+    _syncBookSpreadClasses(pageNum) {
+      if (!this.bookEl) return;
+      const isZoomed = this.zoomIdx > 0;
+      const isFrontCover = pageNum === 1;
+      const isBackCover = this.totalPages > 1 && pageNum === this.totalPages && this.totalPages % 2 === 0;
+
+      this.bookEl.classList.toggle('is-cover-front', isFrontCover && !isZoomed);
+      this.bookEl.classList.toggle('is-cover-back', isBackCover && !isZoomed);
+      this.bookEl.classList.toggle('is-spread', !isFrontCover && !isBackCover);
+    }
+
+    _recalibrateStage() {
+      if (!this.pdfDoc || !this.totalPages) return;
+      const savedPage = this.currentPage;
+      this._initFlipStage();
+      this.currentPage = savedPage;
+      this._syncBookSpreadClasses(savedPage);
+      this._updateControlStates();
+      this._renderWindowAround(savedPage, true);
+    }
+
+    _getVisibleSpreadPages(centerPage) {
+      const pages = new Set([centerPage]);
+      if (centerPage > 1 && centerPage % 2 === 1) {
+        pages.add(centerPage - 1);
+      } else if (centerPage > 1 && centerPage < this.totalPages) {
+        pages.add(centerPage + 1);
+      }
+      return Array.from(pages);
+    }
+
+    async _renderWindowAround(centerPage, forceHighRes = false) {
+      if (!this.pdfDoc || this.destroyed) return;
+
+      const spread = this._getVisibleSpreadPages(centerPage);
+      const priorityQueue = [...spread];
+
+      for (let offset = 1; offset <= 2; offset++) {
+        if (centerPage + offset <= this.totalPages && !priorityQueue.includes(centerPage + offset)) {
+          priorityQueue.push(centerPage + offset);
+        }
+        if (centerPage - offset >= 1 && !priorityQueue.includes(centerPage - offset)) {
+          priorityQueue.push(centerPage - offset);
+        }
+      }
+
+      const activeWindowSet = new Set(priorityQueue);
+
+      // Cancel stale background renders far outside the active window
+      for (const [pNum, entry] of this.inFlightRenders.entries()) {
+        if (!activeWindowSet.has(pNum)) {
+          try {
+            entry.task.cancel();
+          } catch {}
+          this.inFlightRenders.delete(pNum);
+        }
+      }
+
+      // Render visible spread pages first, then neighbors
+      for (const pNum of spread) {
+        await this._ensurePageRendered(pNum, forceHighRes);
+      }
+      for (const pNum of priorityQueue) {
+        if (!spread.includes(pNum) && !this.destroyed) {
+          this._ensurePageRendered(pNum, false);
+        }
+      }
+
+      this._evictOutsideLimit(activeWindowSet);
+    }
+
+    async _ensurePageRendered(pageNum, forceRescale = false) {
+      if (this.destroyed || !this.pdfDoc) return;
+      const pageEl = this.pageElements[pageNum - 1];
+      if (!pageEl) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const zoom = ZOOM_LEVELS[this.zoomIdx];
+      const targetWidthCss = pageEl.clientWidth || this._computePageDimensions().pageW;
+
+      const cached = this.lruCache.get(pageNum);
+      const desiredPixelWidth = Math.round(targetWidthCss * dpr);
+
+      if (
+        cached &&
+        !forceRescale &&
+        Math.abs(cached.pixelWidth - desiredPixelWidth) < 40
+      ) {
+        // Touch LRU entry
+        this.lruCache.delete(pageNum);
+        this.lruCache.set(pageNum, cached);
+        return;
+      }
+
+      const inflight = this.inFlightRenders.get(pageNum);
+      if (inflight) {
+        if (Math.abs(inflight.pixelWidth - desiredPixelWidth) < 40) return;
+        try {
+          inflight.task.cancel();
+        } catch {}
+        this.inFlightRenders.delete(pageNum);
+      }
+
+      try {
+        const pdfPage = await this.pdfDoc.getPage(pageNum);
+        if (this.destroyed) return;
+
+        const baseVp = pdfPage.getViewport({ scale: 1 });
+        const renderScale = Math.max(0.5, (targetWidthCss / baseVp.width) * dpr * (zoom > 1 ? 1.08 : 1));
+        const viewport = pdfPage.getViewport({ scale: renderScale });
+
+        const canvas = document.createElement('canvas');
+        canvas.className = 'zada-flip-page-canvas';
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+
+        const ctx = canvas.getContext('2d', { alpha: false });
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const renderTask = pdfPage.render({
+          canvasContext: ctx,
+          viewport,
+        });
+
+        this.inFlightRenders.set(pageNum, {
+          task: renderTask,
+          pixelWidth: desiredPixelWidth,
+        });
+
+        await renderTask.promise;
+        this.inFlightRenders.delete(pageNum);
+        if (this.destroyed) return;
+
+        // Clear any older canvas on this page slot
+        const oldCanvas = pageEl.querySelector('canvas');
+        if (oldCanvas) {
+          oldCanvas.width = 0;
+          oldCanvas.height = 0;
+          oldCanvas.remove();
+        }
+        const placeholder = pageEl.querySelector('.zada-flip-page-placeholder');
+        if (placeholder) placeholder.style.display = 'none';
+
+        pageEl.appendChild(canvas);
+
+        this.lruCache.delete(pageNum);
+        this.lruCache.set(pageNum, {
+          pixelWidth: desiredPixelWidth,
+          canvas,
+        });
+      } catch (err) {
+        this.inFlightRenders.delete(pageNum);
+        if (err && err.name === 'RenderingCancelledException') return;
+        console.warn(`[ZadaFlipbook] gagal render halaman ${pageNum}:`, err);
+      }
+    }
+
+    _evictOutsideLimit(protectedSet) {
+      if (this.lruCache.size <= MAX_CACHED_PAGES) return;
+      for (const [pNum, entry] of this.lruCache.entries()) {
+        if (this.lruCache.size <= MAX_CACHED_PAGES) break;
+        if (protectedSet.has(pNum)) continue;
+
+        if (entry && entry.canvas) {
+          entry.canvas.width = 0;
+          entry.canvas.height = 0;
+          entry.canvas.remove();
+        }
+        const pageEl = this.pageElements[pNum - 1];
+        if (pageEl) {
+          const placeholder = pageEl.querySelector('.zada-flip-page-placeholder');
+          if (placeholder) placeholder.style.display = 'flex';
+        }
+        this.lruCache.delete(pNum);
+      }
+    }
+
+    prevPage() {
+      if (!this.pageFlip) return;
+      this.pageFlip.flipPrev();
+    }
+
+    nextPage() {
+      if (!this.pageFlip) return;
+      this.pageFlip.flipNext();
+    }
+
+    goToPage(pageNum) {
+      if (!this.pageFlip || !this.totalPages) return;
+      const clamped = Math.min(Math.max(1, Math.round(pageNum)), this.totalPages);
+      this.currentPage = clamped;
+      this.pageFlip.turnToPage(clamped - 1);
+      this._syncBookSpreadClasses(clamped);
+      this._updateControlStates();
+      this._renderWindowAround(clamped);
+    }
+
+    setZoomIndex(nextIdx) {
+      const clamped = Math.min(Math.max(0, nextIdx), ZOOM_LEVELS.length - 1);
+      if (clamped === this.zoomIdx) return;
+      this.zoomIdx = clamped;
+      const zoom = ZOOM_LEVELS[this.zoomIdx];
+
+      this.panShieldEl.style.display = zoom > 1 ? 'block' : 'none';
+      this.viewportEl.classList.toggle('is-zoomed', zoom > 1);
+      this._updateControlStates();
+      this._recalibrateStage();
+
+      if (zoom > 1) {
+        requestAnimationFrame(() => {
+          if (this.currentPage === 1) {
+            this.viewportEl.scrollLeft = Math.max(0, (this.viewportEl.scrollWidth - this.viewportEl.clientWidth) * 0.72);
+          } else {
+            this.viewportEl.scrollLeft = Math.max(0, (this.viewportEl.scrollWidth - this.viewportEl.clientWidth) * 0.5);
+          }
+          this.viewportEl.scrollTop = 0;
+        });
+      }
+    }
+
+    async toggleFullscreen(forceState) {
+      const targetState = typeof forceState === 'boolean' ? forceState : !this.isFullscreen;
+      if (targetState) {
+        if (this.shellEl.requestFullscreen) {
+          try {
+            await this.shellEl.requestFullscreen();
+            this._usingCssFullscreen = false;
+            this._applyFullscreenState(true);
+            return;
+          } catch {
+            // Fallback to CSS fixed fullscreen modal if browser/iframe blocks native Fullscreen API
+          }
+        }
+        this._usingCssFullscreen = true;
+        this._applyFullscreenState(true);
+      } else {
+        if (document.fullscreenElement === this.shellEl && document.exitFullscreen) {
+          try {
+            await document.exitFullscreen();
+          } catch {}
+        }
+        this._usingCssFullscreen = false;
+        this._applyFullscreenState(false);
+      }
+    }
+
+    _applyFullscreenState(active) {
+      this.isFullscreen = active;
+      this.shellEl.classList.toggle('is-fullscreen', active);
+      document.body.classList.toggle('zada-flip-fs-open', active);
+      this.fsLabelEl.textContent = active ? 'Keluar Layar Penuh' : 'Layar Penuh';
+      setTimeout(() => this._recalibrateStage(), 80);
+    }
+
+    _updateControlStates() {
+      const hasPages = this.totalPages > 0;
+      this.prevBtn.disabled = !hasPages || this.currentPage <= 1;
+      this.nextBtn.disabled = !hasPages || this.currentPage >= this.totalPages;
+      this.pageInputEl.value = String(this.currentPage);
+      this.zoomOutBtn.disabled = !hasPages || this.zoomIdx <= 0;
+      this.zoomInBtn.disabled = !hasPages || this.zoomIdx >= ZOOM_LEVELS.length - 1;
+      this.zoomReadoutBtn.textContent = `${Math.round(ZOOM_LEVELS[this.zoomIdx] * 100)}%`;
+    }
+
+    destroy() {
+      this.destroyed = true;
+      document.removeEventListener('keydown', this._onKeyDown);
+      document.removeEventListener('fullscreenchange', this._onFsChange);
+      if (this._resizeObserver) this._resizeObserver.disconnect();
+      for (const entry of this.inFlightRenders.values()) {
+        try {
+          entry.task.cancel();
+        } catch {}
+      }
+      this.inFlightRenders.clear();
+      for (const entry of this.lruCache.values()) {
+        if (entry && entry.canvas) {
+          entry.canvas.width = 0;
+          entry.canvas.height = 0;
+        }
+      }
+      this.lruCache.clear();
+      if (this.pageFlip) {
+        try {
+          this.pageFlip.destroy();
+        } catch {}
+      }
+      if (this.pdfDoc) {
+        try {
+          this.pdfDoc.destroy();
+        } catch {}
+      }
+    }
+  }
+
+  function mount(container, options) {
+    const instance = new ZadaFlipbookInstance(container, options);
+    instance.init();
+    return instance;
+  }
+
+  window.ZadaFlipbook = {
+    detectSourceType,
+    buildProxyUrl,
+    formatBytes,
+    mount,
+  };
+})();

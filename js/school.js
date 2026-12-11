@@ -122,15 +122,63 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     const editionsHTML = editions.length
       ? editions
-          .map((e) => {
-            const isLiveLink = e.flipbookUrl && !e.flipbookUrl.includes("/example/");
-            const flipEmbed = isLiveLink
-              ? `<iframe src="${e.flipbookUrl}" loading="lazy" allowfullscreen title="Flipbook ${school.school} ${e.year}"></iframe>`
-              : `<div class="flip-fallback">
-                  Pratinjau flipbook AnyFlip edisi ${e.year} akan tampil di sini setelah tautan proyek terhubung ke akun AnyFlip ZADA.<br />
-                  <a href="${e.flipbookUrl}" target="_blank" rel="noopener" style="color:var(--accent-400);font-family:var(--font-mono);">${e.flipbookUrl}</a>
-                </div>`;
-            
+          .map((e, idx) => {
+            const safeFlipUrl = (() => {
+              try {
+                const u = new URL(String(e.flipbookUrl || "").trim());
+                return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : "";
+              } catch {
+                return "";
+              }
+            })();
+
+            const sourceType = !safeFlipUrl
+              ? "empty"
+              : (window.ZadaFlipbook
+                  ? window.ZadaFlipbook.detectSourceType(safeFlipUrl)
+                  : (!safeFlipUrl.includes("/example/") ? "anyflip" : "empty"));
+
+            let flipViewerHTML = "";
+            if (sourceType === "pdf") {
+              const safeTitle = `${school.school} ${e.year}`.replace(/"/g, "&quot;");
+              const safeFileName = `${school.id || "zada"}-${e.year}`.replace(/[^a-zA-Z0-9_-]+/g, "-");
+              flipViewerHTML = `
+                <div class="flip-frame flip-frame--zada">
+                  <div
+                    class="zada-flipbook-mount"
+                    data-mount-index="${idx}"
+                    data-pdf-url="${safeFlipUrl.replace(/"/g, "&quot;")}"
+                    data-edition-title="${safeTitle}"
+                    data-file-name="${safeFileName}"
+                    data-expected-pages="${Number(e.pdfPageCount) || 0}"
+                    data-expected-size="${Number(e.pdfSizeBytes) || 0}"
+                  ></div>
+                </div>
+              `;
+            } else if (sourceType === "anyflip") {
+              flipViewerHTML = `
+                <div class="flip-frame">
+                  <div class="frame-bar">
+                    <span>anyflip.com (Arsip Lama)</span>
+                    <a href="${safeFlipUrl.replace(/"/g, "&quot;")}" target="_blank" rel="noopener">Buka di tab baru &rarr;</a>
+                  </div>
+                  <iframe src="${safeFlipUrl.replace(/"/g, "&quot;")}" loading="lazy" allowfullscreen title="Flipbook ${school.school} ${e.year}"></iframe>
+                </div>
+              `;
+            } else {
+              flipViewerHTML = `
+                <div class="flip-frame">
+                  <div class="frame-bar">
+                    <span>Flipbook ZADA</span>
+                    <span>Belum Tersedia</span>
+                  </div>
+                  <div class="flip-fallback">
+                    Pratinjau flipbook edisi ${e.year} akan tampil di sini setelah tautan PDF (Google Drive / CDN) atau tautan proyek ditambahkan oleh tim ZADA.
+                  </div>
+                </div>
+              `;
+            }
+
             const eThemes = typeof ZadaData.getEditionThemes === "function"
               ? ZadaData.getEditionThemes(e)
               : (typeof getEditionThemes === "function" ? getEditionThemes(e) : ["Tema Kustom"]);
@@ -150,13 +198,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           </div>
         </div>
         <p class="edition-summary">${e.summary || "Tidak ada ringkasan deskripsi tema."}</p>
-        <div class="flip-frame">
-          <div class="frame-bar">
-            <span>anyflip.com</span>
-            <a href="${e.flipbookUrl}" target="_blank" rel="noopener">Buka di tab baru &rarr;</a>
-          </div>
-          ${flipEmbed}
-        </div>
+        ${flipViewerHTML}
       </div>
     `;
           })
@@ -205,7 +247,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           <div>
             <span class="eyebrow">Semua Portofolio</span>
             <h2>Edisi buku tahunan ${school.school}</h2>
-            <p>Diurutkan dari edisi terbaru. Setiap edisi dipublikasikan melalui AnyFlip sehingga dapat dibaca langsung tanpa perlu mengunduh file.</p>
+            <p>Diurutkan dari edisi terbaru. Setiap edisi dapat dibaca langsung melalui Flipbook interaktif ZADA atau diunduh sebagai PDF.</p>
           </div>
         </div>
         <div class="editions-list">
@@ -214,5 +256,47 @@ document.addEventListener("DOMContentLoaded", async () => {
       </div>
     </section>
   `;
+
+    initFlipbookMounts();
+  }
+
+  function initFlipbookMounts() {
+    if (!window.ZadaFlipbook) return;
+    const mounts = Array.from(root.querySelectorAll(".zada-flipbook-mount"));
+    if (!mounts.length) return;
+
+    const mountOne = (el) => {
+      if (el.dataset.mounted === "1") return;
+      el.dataset.mounted = "1";
+      window.ZadaFlipbook.mount(el, {
+        pdfUrl: el.dataset.pdfUrl,
+        title: el.dataset.editionTitle,
+        fileName: el.dataset.fileName,
+        expectedPages: Number(el.dataset.expectedPages) || 0,
+        expectedSizeBytes: Number(el.dataset.expectedSize) || 0,
+      });
+    };
+
+    // Always mount the first (latest) edition immediately
+    mountOne(mounts[0]);
+
+    if (mounts.length > 1) {
+      if ("IntersectionObserver" in window) {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (entry.isIntersecting) {
+                mountOne(entry.target);
+                observer.unobserve(entry.target);
+              }
+            });
+          },
+          { rootMargin: "320px 0px" }
+        );
+        mounts.slice(1).forEach((m) => observer.observe(m));
+      } else {
+        mounts.slice(1).forEach(mountOne);
+      }
+    }
   }
 });

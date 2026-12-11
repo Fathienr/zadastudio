@@ -310,6 +310,486 @@
       line-height: 1.6;
     }
 
+    /* ZADA Self-Hosted PDF Flipbook Reader */
+    .flip-frame--zada {
+      background: #0a0e1a;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+    }
+
+    .zada-flip-shell {
+      display: flex;
+      flex-direction: column;
+      background: #0a0e1a;
+      color: #f4f6fb;
+      outline: none;
+    }
+
+    .zada-flip-shell.is-fullscreen {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      width: 100vw;
+      height: 100dvh;
+      background: #070b14;
+    }
+
+    body.zada-flip-fs-open {
+      overflow: hidden;
+    }
+
+    .zada-flip-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      padding: 0.7rem 1.1rem;
+      background: #0f172a;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .zada-flip-topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      min-width: 0;
+      font-family: var(--font-body);
+    }
+
+    .zada-flip-brand {
+      font-family: var(--font-display);
+      font-weight: 600;
+      font-size: 0.9rem;
+      color: #f4f6fb;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .zada-flip-sep {
+      color: #64748b;
+    }
+
+    .zada-flip-meta {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.8rem;
+      color: #94a3b8;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .zada-flip-topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-shrink: 0;
+    }
+
+    .zada-flip-tool-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      min-height: 36px;
+      padding: 0.4rem 0.85rem;
+      border-radius: 9px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.05);
+      color: #e2e8f0;
+      font-family: var(--font-body);
+      font-size: 0.8rem;
+      font-weight: 500;
+      text-decoration: none;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+      transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+    }
+
+    .zada-flip-tool-btn:hover {
+      background: rgba(59, 130, 246, 0.18);
+      border-color: rgba(96, 165, 250, 0.45);
+      color: #ffffff;
+      text-decoration: none;
+    }
+
+    .zada-flip-viewport {
+      position: relative;
+      height: 580px;
+      width: 100%;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      perspective: 2400px;
+      background: radial-gradient(circle at 50% 42%, #17223a 0%, #0a0e1a 76%);
+      padding: 1.25rem;
+      box-sizing: border-box;
+    }
+
+    .zada-flip-viewport.is-zoomed {
+      overflow: auto;
+      align-items: flex-start;
+      justify-content: flex-start;
+    }
+
+    .zada-flip-shell.is-fullscreen .zada-flip-viewport {
+      height: auto;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .zada-flip-zoom-frame {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: auto;
+      transform-style: preserve-3d;
+    }
+
+    .zada-flip-book {
+      position: relative;
+      border-radius: 4px;
+      transform-style: preserve-3d;
+      transition: transform 0.42s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.35s ease;
+      box-shadow: 0 26px 64px rgba(0, 0, 0, 0.72);
+    }
+
+    /* Center single-page front/back cover smoothly inside the 2-page stage */
+    .zada-flip-book.is-cover-front {
+      transform: translateX(-25%);
+      box-shadow: none;
+    }
+
+    .zada-flip-book.is-cover-back {
+      transform: translateX(25%);
+      box-shadow: none;
+    }
+
+    /* Layered 3D paper-stack edges & hardcover rim on open 2-page spread */
+    .zada-flip-book.is-spread {
+      box-shadow:
+        -3px 0 0 #e2e8f0,
+        -4px 0 0 #94a3b8,
+        -6px 0 0 #cbd5e1,
+        -9px 2px 0 #1e293b,
+        3px 0 0 #e2e8f0,
+        4px 0 0 #94a3b8,
+        6px 0 0 #cbd5e1,
+        9px 2px 0 #1e293b,
+        0 4px 0 #1e293b,
+        0 30px 70px rgba(0, 0, 0, 0.78);
+    }
+
+    .zada-flip-page {
+      background: #f8fafc;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* 3D inner spine gutter curvature & depth shadows on left & right pages */
+    .zada-flip-page.--left::after,
+    .zada-flip-page.--right::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 4;
+      pointer-events: none;
+    }
+
+    .zada-flip-page.--left::after {
+      background: linear-gradient(
+        to right,
+        rgba(15, 23, 42, 0.06) 0%,
+        transparent 6%,
+        transparent 78%,
+        rgba(15, 23, 42, 0.08) 89%,
+        rgba(2, 6, 23, 0.24) 97%,
+        rgba(2, 6, 23, 0.44) 100%
+      );
+      box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.22);
+    }
+
+    .zada-flip-page.--right::after {
+      background: linear-gradient(
+        to left,
+        rgba(15, 23, 42, 0.06) 0%,
+        transparent 6%,
+        transparent 78%,
+        rgba(15, 23, 42, 0.08) 89%,
+        rgba(2, 6, 23, 0.24) 97%,
+        rgba(2, 6, 23, 0.44) 100%
+      );
+      box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.28);
+    }
+
+    /* Hardcover binding hinge groove on front cover */
+    .zada-flip-page[data-page="1"].--right::after {
+      background: linear-gradient(
+        to right,
+        rgba(2, 6, 23, 0.34) 0%,
+        rgba(255, 255, 255, 0.2) 2.2%,
+        rgba(2, 6, 23, 0.22) 4.2%,
+        transparent 8%,
+        transparent 94%,
+        rgba(15, 23, 42, 0.08) 100%
+      );
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.72);
+    }
+
+    .zada-flip-page .zada-flip-page-canvas {
+      position: relative !important;
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: contain;
+    }
+
+    .zada-flip-page-placeholder {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+      background: linear-gradient(145deg, #f1f5f9 0%, #e2e8f0 100%);
+      color: #475569;
+      font-family: var(--font-mono);
+    }
+
+    .zada-flip-page-num {
+      font-size: 1.25rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: #1e293b;
+    }
+
+    .zada-flip-page-hint {
+      font-size: 0.72rem;
+      color: #64748b;
+    }
+
+    .zada-flip-pan-shield {
+      position: absolute;
+      inset: 0;
+      z-index: 40;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    .zada-flip-pan-shield.is-grabbing {
+      cursor: grabbing;
+    }
+
+    .zada-flip-loading,
+    .zada-flip-error {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 0.75rem;
+      padding: 2rem;
+      max-width: 440px;
+      color: #cbd5e1;
+    }
+
+    .zada-flip-spinner {
+      width: 38px;
+      height: 38px;
+      border: 3px solid rgba(255, 255, 255, 0.12);
+      border-top-color: #3b82f6;
+      border-radius: 50%;
+      animation: zadaFlipSpin 0.8s linear infinite;
+    }
+
+    @keyframes zadaFlipSpin {
+      to { transform: rotate(360deg); }
+    }
+
+    .zada-flip-error-title {
+      font-family: var(--font-display);
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: #f8fafc;
+      margin: 0;
+    }
+
+    .zada-flip-error-msg {
+      font-size: 0.88rem;
+      line-height: 1.55;
+      color: #94a3b8;
+      margin: 0;
+    }
+
+    .zada-flip-error-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+      justify-content: center;
+      margin-top: 0.4rem;
+    }
+
+    .zada-flip-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      padding: 0.7rem 1.1rem;
+      background: #0f172a;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .zada-flip-nav-group,
+    .zada-flip-zoom-group {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .zada-flip-ctrl-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      min-height: 40px;
+      padding: 0.45rem 0.95rem;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: #131b2e;
+      color: #f1f5f9;
+      font-family: var(--font-body);
+      font-size: 0.84rem;
+      font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+      transition: background-color 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
+    }
+
+    .zada-flip-ctrl-btn:hover:not(:disabled) {
+      background: #2563eb;
+      border-color: #3b82f6;
+      color: #ffffff;
+    }
+
+    .zada-flip-ctrl-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .zada-flip-jump-form {
+      display: flex;
+      align-items: center;
+    }
+
+    .zada-flip-jump-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.82rem;
+      color: #94a3b8;
+      white-space: nowrap;
+    }
+
+    .zada-flip-jump-input {
+      width: 56px;
+      min-height: 36px;
+      padding: 0.25rem 0.4rem;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #0a0e1a;
+      color: #f8fafc;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.84rem;
+      text-align: center;
+    }
+
+    .zada-flip-jump-input:focus {
+      outline: none;
+      border-color: #3b82f6;
+    }
+
+    .zada-flip-total {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      color: #cbd5e1;
+    }
+
+    .zada-flip-icon-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: #131b2e;
+      color: #f1f5f9;
+      font-size: 1.05rem;
+      font-weight: 600;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background-color 0.18s ease, border-color 0.18s ease;
+    }
+
+    .zada-flip-icon-btn:hover:not(:disabled) {
+      background: #2563eb;
+      border-color: #3b82f6;
+      color: #ffffff;
+    }
+
+    .zada-flip-icon-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .zada-flip-zoom-readout {
+      min-width: 58px;
+      min-height: 40px;
+      padding: 0.35rem 0.65rem;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(59, 130, 246, 0.14);
+      color: #93c5fd;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .zada-flip-zoom-readout:hover {
+      background: rgba(59, 130, 246, 0.26);
+      color: #ffffff;
+    }
+
+    @media (max-width: 680px) {
+      .zada-flip-viewport {
+        height: 440px;
+        padding: 0.65rem;
+      }
+
+      .zada-flip-controls {
+        justify-content: center;
+        padding: 0.65rem 0.75rem;
+      }
+
+      .zada-flip-ctrl-btn,
+      .zada-flip-icon-btn,
+      .zada-flip-zoom-readout,
+      .zada-flip-tool-btn {
+        min-height: 44px;
+      }
+
+      .zada-flip-icon-btn {
+        width: 44px;
+        height: 44px;
+      }
+    }
+
     /* Progress Timeline Enhancement */
     .stage-track {
       display: flex;

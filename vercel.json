@@ -10,7 +10,9 @@
     { "source": "/photobooth", "destination": "/photobooth.html" },
     { "source": "/admin-dashboard", "destination": "/admin-dashboard.html" },
     { "source": "/admin-login", "destination": "/admin-login.html" },
-    { "source": "/admin-invoice", "destination": "/admin-invoice.html" }
+    { "source": "/admin-invoice", "destination": "/admin-invoice.html" },
+    { "source": "/owner", "destination": "/owner.html" },
+    { "source": "/owner-login", "destination": "/owner-login.html" }
   ]
 }
 

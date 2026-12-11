@@ -4,14 +4,30 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ------------------------------------------------------------------
-    // Helper
+    // Helpers RBAC
     // ------------------------------------------------------------------
+    function hasRole(roles) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/roles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/roles/$(request.auth.uid)).data.role in roles;
+    }
+
     function isAdmin() {
-      return request.auth != null;
+      return hasRole(['owner', 'admin']);
     }
 
     // ------------------------------------------------------------------
-    // Katalog sekolah (publik). Hanya admin yang bisa tulis.
+    // Koleksi Peran (roles/{uid}).
+    // Hanya pemilik UID bersangkutan yang boleh membaca perannya sendiri.
+    // Penulisan dari sisi klien ditutup permanen (diatur via Console).
+    // ------------------------------------------------------------------
+    match /roles/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Katalog sekolah (publik). Hanya admin/owner yang bisa tulis.
     // ------------------------------------------------------------------
     match /schools/{schoolId} {
       allow read: if true;
@@ -19,7 +35,7 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------
-    // Galeri studio (publik). Hanya admin yang bisa tulis.
+    // Galeri studio (publik). Hanya admin/owner yang bisa tulis.
     // ------------------------------------------------------------------
     match /gallery/{photoId} {
       allow read: if true;
@@ -28,8 +44,6 @@ service cloud.firestore {
 
     // ------------------------------------------------------------------
     // Konten sekolah berpassword. Doc ID = "{schoolId}__{sha256(password)}".
-    // get diizinkan (pengunjung harus sudah tahu hash-nya), list ditutup
-    // supaya koleksi tidak bisa di-enumerate.
     // ------------------------------------------------------------------
     match /protected/{docId} {
       allow get: if true;
@@ -47,15 +61,22 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     // Invoice & struk digital.
     //   get   : publik — supaya link struk bisa dibuka klien tanpa login.
-    //   list  : admin saja — riwayat transaksi tidak boleh bisa di-browse.
-    //   write : admin saja.
-    // Inilah blok yang bikin data invoice nyangkut di localStorage kalau
-    // belum ter-publish: tanpa blok ini semua tulis kena default deny.
+    //   list  : owner/admin saja.
+    //   write : owner/admin saja.
     // ------------------------------------------------------------------
     match /invoices/{invoiceId} {
       allow get: if true;
       allow list: if isAdmin();
       allow create, update, delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // Koleksi Operasional & Keuangan Dashboard Owner.
+    // Tertutup penuh untuk publik; hanya owner & admin berizin.
+    // ------------------------------------------------------------------
+    match /{col}/{docId} {
+      allow read, write: if col in ['projects', 'orders', 'payments', 'events', 'leads']
+        && hasRole(['owner', 'admin']);
     }
 
     // ------------------------------------------------------------------

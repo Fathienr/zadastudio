@@ -18,6 +18,17 @@ firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const db = firebase.firestore();
 
+// Mencegah internal assertion error WebChannel/FetchStreams pada browser
+// yang berjalan di balik proxy/iframe tanpa memaksa long-polling penuh di mobile.
+try {
+  db.settings({
+    experimentalAutoDetectLongPolling: true,
+    useFetchStreams: false,
+  });
+} catch (err) {
+  console.warn("[ZADA] Firestore settings dilewati:", err);
+}
+
 // NOTE: enablePersistence() dan experimentalForceLongPolling sengaja
 // TIDAK dipakai. enablePersistence() bikin query lain ikut nunggu setup
 // IndexedDB-nya kelar, dan di banyak device mobile itu bisa gantung

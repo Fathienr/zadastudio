@@ -72,7 +72,7 @@ const PROGRESS_STAGES = [
     key: "flipbook",
     order: 4,
     title: "Publikasi Flipbook",
-    desc: "Buku final diterbitkan sebagai flipbook interaktif melalui AnyFlip.",
+    desc: "Buku final diterbitkan sebagai flipbook PDF interaktif di portal resmi ZADA.",
   },
   {
     key: "cetak",

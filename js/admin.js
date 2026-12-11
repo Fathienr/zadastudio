@@ -435,7 +435,12 @@ async function renderEditionsTable() {
       <td><strong style="font-size: 0.95rem;">${e.year}</strong></td>
       <td><div style="display:flex; flex-wrap:wrap; gap:4px; max-width:280px; align-items:center;">${themePills}</div></td>
       <td><span class="badge-count">${e.students}</span></td>
-      <td><a href="${e.flipbookUrl}" target="_blank" rel="noopener" class="flipbook-link">📖 Flipbook &rarr;</a></td>
+      <td>
+        <a href="${e.flipbookUrl}" target="_blank" rel="noopener" class="flipbook-link">
+          ${/anyflip\.com/i.test(e.flipbookUrl || "") ? "📖 AnyFlip" : "📖 Flipbook PDF"} &rarr;
+        </a>
+        ${e.pdfPageCount ? `<div style="font-size:0.72rem;color:var(--color-muted);margin-top:2px;">${e.pdfPageCount} hal${e.pdfSizeBytes ? ` &middot; ${(e.pdfSizeBytes / (1024 * 1024)).toFixed(1)} MB` : ""}</div>` : ""}
+      </td>
       <td>
         <div class="row-actions">
           <button class="btn-action btn-action--edit" data-action="edit-edition" title="Edit Edisi">
@@ -487,8 +492,32 @@ const editionFormOverlay = document.getElementById("edition-form-overlay");
 const editionForm = document.getElementById("edition-form");
 const editionFormTitle = document.getElementById("edition-form-title");
 
+const editionVerifyBtn = document.getElementById("btn-verify-flipbook");
+const editionVerifyStatus = document.getElementById("e-flipbook-verify-status");
+
+function setVerifyStatus(kind, text) {
+  if (!editionVerifyStatus) return;
+  if (!text) {
+    editionVerifyStatus.style.display = "none";
+    editionVerifyStatus.textContent = "";
+    return;
+  }
+  const palette = {
+    info: { bg: "rgba(37, 99, 235, 0.14)", border: "rgba(59, 130, 246, 0.35)", color: "#93c5fd" },
+    ok: { bg: "rgba(16, 185, 129, 0.14)", border: "rgba(16, 185, 129, 0.35)", color: "#34d399" },
+    error: { bg: "rgba(239, 68, 68, 0.14)", border: "rgba(239, 68, 68, 0.35)", color: "#f87171" },
+  }[kind] || { bg: "rgba(37, 99, 235, 0.14)", border: "rgba(59, 130, 246, 0.35)", color: "#93c5fd" };
+
+  editionVerifyStatus.style.display = "block";
+  editionVerifyStatus.style.background = palette.bg;
+  editionVerifyStatus.style.border = `1px solid ${palette.border}`;
+  editionVerifyStatus.style.color = palette.color;
+  editionVerifyStatus.textContent = text;
+}
+
 function openEditionForm(edition) {
   editionForm.reset();
+  setVerifyStatus(null, "");
   if (edition) {
     editionFormTitle.textContent = `Edit Edisi ${edition.year}`;
     document.getElementById("e-id").value = edition.id;
@@ -499,11 +528,24 @@ function openEditionForm(edition) {
     document.getElementById("e-themes").value = ths.join(", ");
     document.getElementById("e-students").value = edition.students;
     document.getElementById("e-flipbook").value = edition.flipbookUrl;
+    document.getElementById("e-source-type").value = edition.sourceType || "";
+    document.getElementById("e-pdf-pages").value = edition.pdfPageCount || "";
+    document.getElementById("e-pdf-size").value = edition.pdfSizeBytes || "";
     document.getElementById("e-summary").value = edition.summary || "";
+    if (edition.pdfPageCount || edition.pdfSizeBytes) {
+      const parts = [
+        edition.pdfPageCount ? `${edition.pdfPageCount} halaman` : null,
+        edition.pdfSizeBytes ? `${(edition.pdfSizeBytes / (1024 * 1024)).toFixed(1)} MB` : null,
+      ].filter(Boolean);
+      setVerifyStatus("info", `Metadata tersimpan: ${parts.join(" · ")}`);
+    }
   } else {
     editionFormTitle.textContent = "Tambah Edisi";
     document.getElementById("e-id").value = "";
     document.getElementById("e-themes").value = "";
+    document.getElementById("e-source-type").value = "";
+    document.getElementById("e-pdf-pages").value = "";
+    document.getElementById("e-pdf-size").value = "";
     document.getElementById("e-summary").value = "";
   }
   editionFormOverlay.classList.add("open");
@@ -518,6 +560,80 @@ document.getElementById("btn-edition-cancel").addEventListener("click", closeEdi
 editionFormOverlay.addEventListener("click", (e) => {
   if (e.target === editionFormOverlay) closeEditionForm();
 });
+
+if (editionVerifyBtn) {
+  editionVerifyBtn.addEventListener("click", async () => {
+    const rawUrl = document.getElementById("e-flipbook").value.trim();
+    if (!rawUrl) {
+      setVerifyStatus("error", "Masukkan tautan PDF Google Drive atau CDN terlebih dahulu.");
+      document.getElementById("e-flipbook").focus();
+      return;
+    }
+
+    editionVerifyBtn.disabled = true;
+    editionVerifyBtn.textContent = "Memeriksa...";
+    setVerifyStatus("info", "Memeriksa akses PDF, dukungan range streaming, dan jumlah halaman...");
+
+    try {
+      const user = auth.currentUser;
+      const idToken = user ? await user.getIdToken() : "";
+      const res = await fetch("/api/pdf-verify", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
+        body: JSON.stringify({ url: rawUrl }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "Tautan PDF gagal diverifikasi.");
+      }
+
+      document.getElementById("e-source-type").value = data.sourceType || "pdf";
+      document.getElementById("e-pdf-size").value = data.sizeBytes ? String(data.sizeBytes) : "";
+
+      if (data.sourceType === "anyflip") {
+        document.getElementById("e-pdf-pages").value = "";
+        setVerifyStatus("info", data.message || "Tautan AnyFlip terdeteksi (mode kompatibilitas lama).");
+        return;
+      }
+
+      // Detect PDF page count cleanly using pdfjs-dist byte-range loader
+      let pageCount = 0;
+      try {
+        const pdfjsLib = await import("/vendor/pdfjs/build/pdf.min.mjs");
+        pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/build/pdf.worker.min.mjs";
+        const proxyUrl = `/api/pdf-proxy?url=${encodeURIComponent(rawUrl)}`;
+        const doc = await pdfjsLib.getDocument({
+          url: proxyUrl,
+          rangeChunkSize: 65536,
+          disableAutoFetch: true,
+        }).promise;
+        pageCount = doc.numPages || 0;
+        await doc.destroy();
+      } catch (pdfErr) {
+        console.warn("Deteksi jumlah halaman PDF dilewati:", pdfErr);
+      }
+
+      document.getElementById("e-pdf-pages").value = pageCount ? String(pageCount) : "";
+      const infoParts = [
+        data.hostType === "gdrive" ? "PDF Google Drive" : "PDF CDN",
+        pageCount ? `${pageCount} halaman` : null,
+        data.sizeBytes ? `${(data.sizeBytes / (1024 * 1024)).toFixed(1)} MB` : null,
+        data.supportsRange ? "Range streaming aktif" : "Streaming standar",
+      ].filter(Boolean);
+
+      setVerifyStatus("ok", `Siap dipublikasikan · ${infoParts.join(" · ")}`);
+    } catch (err) {
+      setVerifyStatus("error", err.message || "Gagal memverifikasi tautan PDF.");
+    } finally {
+      editionVerifyBtn.disabled = false;
+      editionVerifyBtn.textContent = "Verifikasi PDF";
+    }
+  });
+}
 
 // Quick theme suggestion chip button listeners
 document.querySelectorAll("#theme-suggestions .btn-quick-theme").forEach((btn) => {
@@ -548,13 +664,21 @@ editionForm.addEventListener("submit", async (e) => {
     .filter(Boolean);
 
   const finalThemes = parsedThemes.length ? parsedThemes : ["Tema Kustom"];
+  const flipbookUrl = document.getElementById("e-flipbook").value.trim();
+  const detectedType = /anyflip\.com/i.test(flipbookUrl) ? "anyflip" : "pdf";
+  const sourceType = document.getElementById("e-source-type").value || detectedType;
+  const pdfPageCount = Number(document.getElementById("e-pdf-pages").value) || 0;
+  const pdfSizeBytes = Number(document.getElementById("e-pdf-size").value) || 0;
 
   const patch = {
     year,
     themes: finalThemes,
     category: finalThemes[0] || "Reguler", // backward compatibility for legacy queries
     students: Number(document.getElementById("e-students").value),
-    flipbookUrl: document.getElementById("e-flipbook").value.trim(),
+    flipbookUrl,
+    sourceType,
+    ...(pdfPageCount ? { pdfPageCount } : {}),
+    ...(pdfSizeBytes ? { pdfSizeBytes } : {}),
     summary: document.getElementById("e-summary").value.trim(),
   };
 
@@ -578,6 +702,7 @@ const progressForm = document.getElementById("progress-form");
 const progressStagesEl = document.getElementById("progress-stages");
 const progressSchoolName = document.getElementById("progress-school-name");
 let activeProgressSchoolId = null;
+let activeProgressSchoolName = "";
 
 function stageOptionHTML(stage, currentStage) {
   const checked = stage.order === currentStage ? "checked" : "";
@@ -639,6 +764,7 @@ function renderReportHistory(reports = []) {
 
 async function openProgressModal(schoolId, school) {
   activeProgressSchoolId = schoolId;
+  activeProgressSchoolName = school.school || "";
   const { progress } = await ZadaData._loadPortalForAdmin(schoolId);
   currentProgressData = progress || ZadaData.defaultProgress();
 
@@ -650,6 +776,21 @@ async function openProgressModal(schoolId, school) {
   document.getElementById("p-status-badge").value = currentProgressData.statusBadge || "Lancar";
   document.getElementById("p-note").value = currentProgressData.note || "";
   document.getElementById("p-team-report").value = currentProgressData.teamReport || "";
+
+  const targetDateInput = document.getElementById("p-target-date");
+  if (targetDateInput) {
+    targetDateInput.value = "";
+    try {
+      if (typeof db !== "undefined" && db) {
+        const prjSnap = await db.collection("projects").doc(`school_${schoolId}`).get();
+        if (prjSnap.exists && prjSnap.data()?.targetDate) {
+          targetDateInput.value = String(prjSnap.data().targetDate).slice(0, 10);
+        }
+      }
+    } catch (e) {
+      console.warn("Gagal membaca targetDate proyek sekolah:", e);
+    }
+  }
 
   renderReportHistory(currentProgressData.teamReports || []);
 
@@ -717,6 +858,26 @@ progressForm.addEventListener("submit", async (e) => {
   };
 
   await ZadaData.saveProgress(activeProgressSchoolId, patch);
+
+  const targetDateVal = document.getElementById("p-target-date")?.value?.trim() || "";
+  try {
+    if (typeof db !== "undefined" && db) {
+      await db.collection("projects").doc(`school_${activeProgressSchoolId}`).set(
+        {
+          service: "yearbook",
+          schoolId: activeProgressSchoolId,
+          clientName: activeProgressSchoolName,
+          pic: picVal,
+          targetDate: targetDateVal || null,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+    }
+  } catch (err) {
+    console.warn("Gagal menyimpan targetDate proyek sekolah:", err);
+  }
+
   showToast("Perkembangan & Laporan Tim ZADA berhasil dikirim.");
   closeProgressModal();
 });

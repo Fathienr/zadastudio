@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Masuk Dashboard Owner — ZADA STUDIO</title>
+<link rel="icon" type="image/png" href="zadastudio.png" />
+<link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="css/owner.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" />
+</head>
+<body class="owner-body">
+
+<div class="auth-shell">
+  <div class="auth-card" style="width: min(460px, 100%);">
+    <a href="index.html" class="brand" style="justify-content: center; margin-bottom: 1.2rem;">
+      <img src="zadastudio.png" alt="ZADA STUDIO Logo" class="navbar__brand-mark" />
+      <span>ZADA STUDIO<small>Ringkasan Eksekutif Owner</small></span>
+    </a>
+    <h1>Dashboard Owner</h1>
+    <p>Masuk dengan akun Owner atau Admin terdaftar untuk melihat proyek, jadwal, calon klien, dan keuangan.</p>
+
+    <div class="auth-error" id="owner-auth-error" role="alert"></div>
+
+    <!-- Box bantuan jika user sudah login Auth tapi belum punya dokumen roles/{uid} -->
+    <div id="owner-role-help" style="display: none; text-align: left; margin-bottom: 1rem; padding: 0.9rem; border-radius: 10px; border: 1px solid rgba(217, 119, 6, 0.35); background: rgba(217, 119, 6, 0.08); font-size: 0.82rem; line-height: 1.5;">
+      <strong>Akun belum terdaftar di koleksi peran.</strong>
+      <p style="margin: 0.35rem 0 0.5rem;">Buat dokumen di Firestore pada jalur <code class="mono-num">roles/<span id="help-uid-inline"></span></code> dengan field <code class="mono-num">role: "owner"</code> atau <code class="mono-num">"admin"</code>.</p>
+      <div class="owner-uid-box" id="help-uid-box">—</div>
+      <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+        <button type="button" class="btn btn-outline btn-sm" id="btn-copy-uid">Salin UID</button>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-signout-switch">Keluar &amp; Ganti Akun</button>
+      </div>
+    </div>
+
+    <form id="owner-login-form" style="display: flex; flex-direction: column; gap: 1rem;">
+      <div class="field" style="text-align: left;">
+        <label for="owner-email">Email Akun</label>
+        <input type="email" id="owner-email" autocomplete="username" placeholder="owner@zadastudio.id" required />
+      </div>
+      <div class="field" style="text-align: left;">
+        <label for="owner-password">Kata Sandi</label>
+        <div class="input-password-wrap">
+          <input type="password" id="owner-password" autocomplete="current-password" placeholder="••••••••" required />
+          <button type="button" id="toggleOwnerPwd" class="toggle-pwd-btn" aria-label="Tampilkan kata sandi">&#128065;</button>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary" id="btn-owner-submit" style="width: 100%; justify-content: center; margin-top: 0.4rem;">Masuk ke Dashboard Owner &rarr;</button>
+    </form>
+
+    <div style="margin-top: 1.4rem; padding-top: 1rem; border-top: 1px solid var(--glass-border); display: flex; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+      <a href="admin-login.html" class="back-link" style="margin-bottom: 0;">Masuk Admin Portal</a>
+      <a href="index.html" class="back-link" style="margin-bottom: 0;">&larr; Website Utama</a>
+    </div>
+
+    <p class="auth-hint" style="margin-top: 1rem !important;">
+      Hak akses diverifikasi langsung oleh aturan keamanan Firestore (<span class="mono-num">owner</span> / <span class="mono-num">admin</span>).
+    </p>
+  </div>
+</div>
+
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script defer src="js/firebase-init.js"></script>
+<script defer src="js/zada-common.js"></script>
+<script defer src="js/owner/auth.js"></script>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const form = document.getElementById("owner-login-form");
+  const errorEl = document.getElementById("owner-auth-error");
+  const roleHelpBox = document.getElementById("owner-role-help");
+  const helpUidInline = document.getElementById("help-uid-inline");
+  const helpUidBox = document.getElementById("help-uid-box");
+  const btnCopyUid = document.getElementById("btn-copy-uid");
+  const btnSignout = document.getElementById("btn-signout-switch");
+  const btnSubmit = document.getElementById("btn-owner-submit");
+  const emailInput = document.getElementById("owner-email");
+  const pwdInput = document.getElementById("owner-password");
+  const toggleBtn = document.getElementById("toggleOwnerPwd");
+
+  function showError(msg) {
+    errorEl.textContent = msg;
+    errorEl.style.display = "block";
+  }
+
+  function clearError() {
+    errorEl.textContent = "";
+    errorEl.style.display = "none";
+  }
+
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", () => {
+      const isPwd = pwdInput.type === "password";
+      pwdInput.type = isPwd ? "text" : "password";
+      toggleBtn.textContent = isPwd ? "🙈" : "👁️";
+    });
+  }
+
+  if (btnCopyUid) {
+    btnCopyUid.addEventListener("click", async () => {
+      const uid = helpUidBox.textContent.trim();
+      if (!uid || uid === "—") return;
+      try {
+        await navigator.clipboard.writeText(uid);
+        btnCopyUid.textContent = "UID Disalin";
+        setTimeout(() => { btnCopyUid.textContent = "Salin UID"; }, 1800);
+      } catch {
+        btnCopyUid.textContent = "Salin Manual di Atas";
+      }
+    });
+  }
+
+  if (btnSignout) {
+    btnSignout.addEventListener("click", async () => {
+      await auth.signOut();
+      roleHelpBox.style.display = "none";
+      form.style.display = "flex";
+      clearError();
+    });
+  }
+
+  ZadaOwnerAuth.watchOwnerAuth({
+    onAuthorized: () => {
+      window.location.href = "owner.html";
+    },
+    onUnauthenticated: () => {
+      roleHelpBox.style.display = "none";
+      form.style.display = "flex";
+    },
+    onUnauthorized: (res) => {
+      if (res && res.uid) {
+        helpUidInline.textContent = res.uid;
+        helpUidBox.textContent = res.uid;
+        roleHelpBox.style.display = "block";
+        form.style.display = "none";
+        showError(res.message || "Akun ini belum memiliki izin peran Owner atau Admin.");
+      }
+    },
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearError();
+    roleHelpBox.style.display = "none";
+
+    const email = emailInput.value.trim();
+    const password = pwdInput.value;
+
+    if (!email.includes("@")) {
+      showError("Masukkan alamat Email lengkap yang terdaftar.");
+      return;
+    }
+
+    btnSubmit.disabled = true;
+    btnSubmit.textContent = "Memeriksa akses...";
+
+    try {
+      const cred = await auth.signInWithEmailAndPassword(email, password);
+      const check = await ZadaOwnerAuth.verifyUserRole(cred.user);
+      if (check.authorized) {
+        window.location.href = "owner.html";
+        return;
+      }
+
+      if (cred.user?.uid) {
+        helpUidInline.textContent = cred.user.uid;
+        helpUidBox.textContent = cred.user.uid;
+        roleHelpBox.style.display = "block";
+        form.style.display = "none";
+      }
+      showError(check.message || "Akun belum memiliki peran Owner atau Admin.");
+    } catch (err) {
+      let msg = "Email atau kata sandi tidak sesuai.";
+      if (err.code === "auth/invalid-email") {
+        msg = "Format email tidak valid.";
+      } else if (err.code === "auth/too-many-requests") {
+        msg = "Terlalu banyak percobaan gagal. Tunggu sebentar lalu coba lagi.";
+      } else if (err.code === "auth/network-request-failed") {
+        msg = "Tidak dapat terhubung ke server. Periksa koneksi internet Anda.";
+      } else if (
+        err.code !== "auth/user-not-found" &&
+        err.code !== "auth/wrong-password" &&
+        err.code !== "auth/invalid-credential" &&
+        err.message
+      ) {
+        msg = err.message;
+      }
+      showError(msg);
+    } finally {
+      btnSubmit.disabled = false;
+      btnSubmit.innerHTML = "Masuk ke Dashboard Owner &rarr;";
+    }
+  });
+});
+</script>
+</body>
+</html>

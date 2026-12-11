@@ -45,6 +45,9 @@
       <a href="admin-invoice.html" class="btn btn-primary" style="gap: 0.5rem; text-decoration: none;">
         Pembuat Struk &amp; Invoice Resmi
       </a>
+      <a href="owner.html" class="btn btn-outline" style="gap: 0.5rem; text-decoration: none;">
+        Dashboard Owner
+      </a>
     </div>
 
     <!-- PAGE HEADER -->
@@ -350,6 +353,13 @@
               </div>
             </div>
 
+            <div style="margin-bottom: 0.8rem;">
+              <label for="inv-due-date" style="font-size: 0.82rem; color: var(--color-text-dim); display: block; margin-bottom: 0.25rem;">
+                Tanggal Jatuh Tempo Pelunasan (Opsional &mdash; Untuk Pengingat Dashboard Owner)
+              </label>
+              <input type="date" id="inv-due-date" style="width: 100%; padding: 0.5rem 0.7rem; border-radius: 6px; border: 1px solid var(--glass-border); background: var(--color-surface); color: var(--color-text); font-size: 0.88rem;" />
+            </div>
+
             <div style="background: rgba(37,99,235,0.08); border-radius: 6px; padding: 0.65rem 0.9rem; display: flex; align-items: center; justify-content: space-between;">
               <span style="font-size: 0.82rem; color: var(--color-text-dim);">Sisa Tagihan / Pelunasan:</span>
               <strong id="calc-remaining" style="font-size: 1.1rem; color: #f87171;">Rp 0</strong>
@@ -603,9 +613,9 @@
 </div>
 
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script defer src="js/firebase-init.js"></script>
 <script defer src="js/data.js"></script>
 <script defer src="js/zada-common.js"></script>

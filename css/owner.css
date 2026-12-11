@@ -1,0 +1,881 @@
+/* ==========================================================================
+   ZADA Studio — Owner Executive Dashboard Stylesheet
+   Reuses ZADA design tokens from css/style.css while enforcing flat,
+   scannable executive SaaS layout, tabular-nums, and semantic status pairs.
+   ========================================================================== */
+
+.owner-body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  min-height: 100vh;
+}
+
+.mono-num {
+  font-family: var(--font-mono, 'IBM Plex Mono', monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- Top Header ---------------- */
+.owner-header {
+  position: sticky;
+  top: 0;
+  z-index: 200;
+  background: var(--nav-scrolled-bg, var(--color-primary));
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.owner-header__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.owner-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7rem;
+  text-decoration: none;
+  color: var(--color-text);
+}
+
+.owner-brand__title {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.owner-brand__title strong {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.owner-brand__title small {
+  font-size: 0.74rem;
+  color: var(--color-muted);
+  font-weight: 500;
+}
+
+.owner-header__controls {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.owner-header__nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.owner-header .btn,
+.owner-actions-bar .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.owner-month-input {
+  padding: 0.42rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--glass-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.82rem;
+  font-weight: 500;
+  min-height: 36px;
+}
+
+.owner-role-text {
+  font-size: 0.8rem;
+  color: var(--color-text-dim);
+  padding-inline: 0.35rem;
+  white-space: nowrap;
+}
+
+.owner-role-text strong {
+  color: var(--color-text);
+  text-transform: capitalize;
+}
+
+/* ---------------- Main Layout ---------------- */
+.owner-main {
+  padding-block: 1.5rem 4rem;
+}
+
+.owner-hero-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+
+.owner-hero-bar h1 {
+  font-family: var(--font-display);
+  font-size: clamp(1.35rem, 2.2vw, 1.8rem);
+  font-weight: 700;
+  margin: 0.15rem 0 0.25rem;
+  line-height: 1.2;
+}
+
+.owner-hero-meta {
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+
+.owner-actions-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+/* ---------------- Alerts / Error Banners ---------------- */
+.owner-banner {
+  border-radius: var(--radius-md);
+  padding: 0.9rem 1.1rem;
+  margin-bottom: 1.25rem;
+  border: 1px solid var(--glass-border);
+  background: var(--color-surface);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.owner-banner--warn {
+  border-color: rgba(217, 119, 6, 0.4);
+  background: rgba(217, 119, 6, 0.08);
+  color: var(--color-text);
+}
+
+.owner-banner--danger {
+  border-color: rgba(220, 38, 38, 0.45);
+  background: rgba(220, 38, 38, 0.08);
+  color: var(--color-text);
+}
+
+/* ---------------- Dashboard Sections & Panels ---------------- */
+.owner-section {
+  margin-bottom: 1.75rem;
+}
+
+.owner-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.85rem;
+}
+
+.owner-section__title {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin: 0;
+  color: var(--color-text);
+}
+
+.owner-section__sub {
+  font-size: 0.8rem;
+  color: var(--color-muted);
+}
+
+.owner-panel {
+  background: var(--color-surface);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  padding: 1.1rem 1.2rem;
+}
+
+/* ---------------- Zona 1: Attention Grid ---------------- */
+.attention-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.attention-card {
+  background: var(--color-surface);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  padding: 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.attention-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.attention-card__label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--color-text-dim);
+}
+
+.attention-card__count {
+  font-family: var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.attention-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.attention-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--glass-border);
+  font-size: 0.84rem;
+}
+
+.attention-item__title {
+  font-weight: 600;
+  color: var(--color-text);
+  display: block;
+}
+
+.attention-item__meta {
+  font-size: 0.77rem;
+  color: var(--color-muted);
+  display: block;
+  margin-top: 0.15rem;
+}
+
+.attention-empty {
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--glass-border);
+  font-size: 0.82rem;
+  color: var(--color-muted);
+}
+
+/* ---------------- Semantic Status Tags ---------------- */
+.status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.18rem 0.5rem;
+  border-radius: 6px;
+  font-size: 0.73rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.status-tag--green {
+  background: rgba(22, 163, 74, 0.14);
+  color: #16a34a;
+  border: 1px solid rgba(22, 163, 74, 0.28);
+}
+
+[data-theme="dark"] .status-tag--green {
+  color: #4ade80;
+}
+
+.status-tag--amber {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.3);
+}
+
+[data-theme="dark"] .status-tag--amber {
+  color: #fbbf24;
+}
+
+.status-tag--red {
+  background: rgba(220, 38, 38, 0.14);
+  color: #dc2626;
+  border: 1px solid rgba(220, 38, 38, 0.3);
+}
+
+[data-theme="dark"] .status-tag--red {
+  color: #f87171;
+}
+
+.status-tag--neutral {
+  background: var(--glass-bg-strong);
+  color: var(--color-text-dim);
+  border: 1px solid var(--glass-border);
+}
+
+.status-tag--blue {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+  border: 1px solid rgba(37, 99, 235, 0.28);
+}
+
+[data-theme="dark"] .status-tag--blue {
+  color: #60a5fa;
+}
+
+.text-green { color: #16a34a; }
+[data-theme="dark"] .text-green { color: #4ade80; }
+.text-amber { color: #d97706; }
+[data-theme="dark"] .text-amber { color: #fbbf24; }
+.text-red { color: #dc2626; }
+[data-theme="dark"] .text-red { color: #f87171; }
+
+/* ---------------- Filter Toolbar ---------------- */
+.owner-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.9rem;
+}
+
+.owner-tab-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.owner-tab-btn {
+  border: 1px solid var(--glass-border);
+  background: var(--color-surface-2);
+  color: var(--color-text-dim);
+  border-radius: var(--radius-sm);
+  padding: 0.38rem 0.72rem;
+  font-size: 0.79rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.owner-tab-btn:hover {
+  border-color: var(--accent-400);
+  color: var(--color-text);
+}
+
+.owner-tab-btn.is-active {
+  background: var(--accent-500);
+  border-color: var(--accent-500);
+  color: #ffffff;
+}
+
+.owner-select-sm {
+  min-height: 34px;
+  padding: 0.35rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--glass-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+/* ---------------- Tables ---------------- */
+.owner-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.owner-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 680px;
+}
+
+.owner-table th {
+  text-align: left;
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-muted);
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--glass-border);
+  background: var(--table-header-bg);
+  white-space: nowrap;
+}
+
+.owner-table td {
+  padding: 0.78rem 0.75rem;
+  border-bottom: 1px solid var(--glass-border);
+  font-size: 0.86rem;
+  vertical-align: middle;
+}
+
+.owner-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.owner-table__sub {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--color-muted);
+  margin-top: 0.15rem;
+}
+
+/* 6-Stage Mini Progress Stepper */
+.stage-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 0.28rem;
+}
+
+.stage-dot {
+  width: 16px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--glass-border);
+}
+
+.stage-dot.is-done {
+  background: #16a34a;
+}
+
+.stage-dot.is-current {
+  background: var(--accent-500);
+}
+
+/* ---------------- Zona 3: Split Schedule & Leads ---------------- */
+.owner-split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+
+.schedule-list,
+.leads-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.schedule-item,
+.lead-item {
+  padding: 0.78rem 0.9rem;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
+
+.schedule-item.is-conflict {
+  border-color: rgba(217, 119, 6, 0.45);
+}
+
+.schedule-item__top,
+.lead-item__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.schedule-item__title,
+.lead-item__title {
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--color-text);
+}
+
+.schedule-item__meta,
+.lead-item__meta {
+  font-size: 0.78rem;
+  color: var(--color-muted);
+  margin-top: 0.25rem;
+}
+
+.schedule-conflict-note {
+  margin-top: 0.45rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .schedule-conflict-note {
+  color: #fbbf24;
+}
+
+.leads-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 0.85rem;
+}
+
+.leads-counter-box {
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.7rem;
+  background: var(--color-surface-2);
+}
+
+.leads-counter-box span {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--color-muted);
+  font-weight: 600;
+}
+
+.leads-counter-box strong {
+  display: block;
+  font-family: var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.2rem;
+  margin-top: 0.15rem;
+}
+
+.lead-item__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.55rem;
+  flex-wrap: wrap;
+}
+
+/* ---------------- Zona 4: Financials & Service Comparison ---------------- */
+.kpi-grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.kpi-card {
+  background: var(--color-surface);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  padding: 1rem 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.kpi-card__label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.kpi-card__value {
+  font-family: var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(1.1rem, 1.5vw, 1.38rem);
+  font-weight: 700;
+  color: var(--color-text);
+  line-height: 1.2;
+}
+
+.kpi-card__hint {
+  font-size: 0.76rem;
+  color: var(--color-muted);
+}
+
+.service-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.service-metric-card {
+  background: var(--color-surface);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  padding: 1rem 1.1rem;
+}
+
+.service-metric-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.7rem;
+}
+
+.service-metric-card__name {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.service-metric-card__rows {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--glass-border);
+}
+
+.service-metric-card__rows span {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--color-muted);
+}
+
+.service-metric-card__rows strong {
+  display: block;
+  font-family: var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.98rem;
+  margin-top: 0.15rem;
+}
+
+.service-metric-card__prev {
+  margin-top: 0.65rem;
+  padding-top: 0.55rem;
+  border-top: 1px dashed var(--glass-border);
+  font-size: 0.77rem;
+  color: var(--color-muted);
+}
+
+/* ---------------- Inline Buttons & Empty States ---------------- */
+.btn-xs {
+  padding: 0.3rem 0.58rem;
+  font-size: 0.76rem;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.owner-empty-box {
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--color-muted);
+  font-size: 0.88rem;
+}
+
+.owner-skeleton {
+  height: 76px;
+  border-radius: var(--radius-md);
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  opacity: 0.6;
+}
+
+/* ---------------- Auth Gate Screen ---------------- */
+.owner-gate-box {
+  max-width: 540px;
+  margin: 4rem auto;
+  padding: 2rem;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  border: 1px solid var(--glass-border);
+  text-align: center;
+}
+
+.owner-uid-box {
+  margin: 1rem auto;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--glass-border);
+  background: var(--color-surface-2);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.8rem;
+  word-break: break-all;
+  color: var(--color-text);
+}
+
+/* ---------------- Responsive Breakpoints ---------------- */
+@media (max-width: 1120px) {
+  .kpi-grid-5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .attention-grid,
+  .owner-split-grid,
+  .service-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .kpi-grid-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .leads-summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .owner-actions-bar {
+    width: 100%;
+  }
+  .owner-actions-bar .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
+/* ---------------- Google Calendar Sync Bar ---------------- */
+.gcal-sync-bar {
+  margin-bottom: 0.9rem;
+  padding: 0.72rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--glass-border);
+  background: var(--color-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.gcal-sync-bar__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.gcal-sync-bar__info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  flex: 1 1 210px;
+}
+
+.gcal-sync-bar__title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--color-text);
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.gcal-sync-bar__sub {
+  font-size: 0.76rem;
+  color: var(--color-muted);
+  line-height: 1.4;
+}
+
+.gcal-sync-bar__controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.gcal-sync-bar__controls .owner-select-sm {
+  max-width: 240px;
+}
+
+.gcal-sync-bar__error {
+  padding: 0.45rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  background: rgba(220, 38, 38, 0.08);
+  color: #dc2626;
+  font-size: 0.77rem;
+  line-height: 1.4;
+}
+
+[data-theme="dark"] .gcal-sync-bar__error {
+  color: #f87171;
+}
+
+/* Official Sign in with Google button style */
+.gsi-material-button {
+  -moz-user-select: none;
+  -webkit-user-select: none;
+  -ms-user-select: none;
+  -webkit-appearance: none;
+  background-color: #ffffff;
+  background-image: none;
+  border: 1px solid #747775;
+  border-radius: 4px;
+  box-sizing: border-box;
+  color: #1f1f1f;
+  cursor: pointer;
+  font-family: "Inter", Roboto, Arial, sans-serif;
+  font-size: 13px;
+  height: 36px;
+  letter-spacing: 0.25px;
+  outline: none;
+  overflow: hidden;
+  padding: 0 12px;
+  position: relative;
+  text-align: center;
+  transition: background-color 0.2s, border-color 0.2s, box-shadow 0.2s;
+  vertical-align: middle;
+  white-space: nowrap;
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.gsi-material-button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.gsi-material-button .gsi-material-button-icon {
+  height: 18px;
+  margin-right: 10px;
+  min-width: 18px;
+  width: 18px;
+}
+
+.gsi-material-button .gsi-material-button-content-wrapper {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  height: 100%;
+  justify-content: space-between;
+  position: relative;
+  width: 100%;
+}
+
+.gsi-material-button .gsi-material-button-contents {
+  flex-grow: 1;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gsi-material-button .gsi-material-button-state {
+  transition: opacity 0.2s;
+  bottom: 0;
+  left: 0;
+  opacity: 0;
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
+.gsi-material-button:not(:disabled):hover {
+  box-shadow: 0 1px 2px 0 rgba(60, 64, 67, 0.3), 0 1px 3px 1px rgba(60, 64, 67, 0.15);
+}
+
+.gsi-material-button:not(:disabled):hover .gsi-material-button-state {
+  background-color: #303030;
+  opacity: 0.06;
+}
+

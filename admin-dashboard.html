@@ -45,6 +45,9 @@
       <a href="admin-invoice.html" class="btn btn-outline" style="gap: 0.5rem; text-decoration: none;">
         Pembuat Struk &amp; Invoice
       </a>
+      <a href="owner.html" class="btn btn-outline" style="gap: 0.5rem; text-decoration: none;">
+        Dashboard Owner
+      </a>
     </div>
 
     <!-- SECTION 1: SCHOOLS & YEARBOOK -->
@@ -280,8 +283,16 @@
           </div>
         </div>
         <div class="field full">
-          <label for="e-flipbook">Tautan AnyFlip <span style="color:#f87171;">*</span></label>
-          <input type="url" id="e-flipbook" placeholder="https://anyflip.com/..." required />
+          <label for="e-flipbook">Sumber Flipbook (PDF Google Drive / CDN atau AnyFlip) <span style="color:#f87171;">*</span></label>
+          <div style="display:flex; gap:0.55rem; flex-wrap:wrap; align-items:stretch;">
+            <input type="url" id="e-flipbook" placeholder="https://drive.google.com/file/d/... atau https://cdn.zada.id/yearbook.pdf" required style="flex:1; min-width:220px;" />
+            <button type="button" class="btn btn-outline btn-sm" id="btn-verify-flipbook" style="white-space:nowrap; flex-shrink:0;">Verifikasi PDF</button>
+          </div>
+          <input type="hidden" id="e-source-type" />
+          <input type="hidden" id="e-pdf-pages" />
+          <input type="hidden" id="e-pdf-size" />
+          <p class="field-hint">Tempelkan link PDF Google Drive (akses publik &ldquo;Siapa saja yang memiliki link&rdquo;) atau link CDN langsung. Tautan AnyFlip lama tetap didukung otomatis.</p>
+          <div id="e-flipbook-verify-status" style="display:none; margin-top:0.5rem; padding:0.55rem 0.8rem; border-radius:8px; font-size:0.82rem; line-height:1.45;"></div>
         </div>
         <div class="field full">
           <label for="e-summary">Ringkasan Konsep &amp; Tema Edisi</label>
@@ -321,6 +332,11 @@
             <option value="Proses Cetak">🟠 Tahap Cetak &amp; Finishing</option>
             <option value="Kendala">🔴 Ada Kendala / Delay</option>
           </select>
+        </div>
+        <div class="field full">
+          <label for="p-target-date">Target Selesai Proyek (Internal Owner/Admin &mdash; Opsional)</label>
+          <input type="date" id="p-target-date" />
+          <p class="field-hint">Hanya tampil di Dashboard Owner &amp; Admin (tidak ditampilkan ke publik).</p>
         </div>
       </div>
 
@@ -441,9 +457,9 @@
 
 <div class="toast" id="toast"></div>
 
-<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script defer src="js/firebase-init.js"></script>
 <script defer src="js/data.js"></script>
 <script defer src="js/zada-common.js"></script>

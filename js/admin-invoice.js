@@ -4,12 +4,20 @@
 
 let currentInvoice = null;
 let invoiceItems = [];
+let invoicePageInitialized = false;
+let invoicesUnsubscribe = null;
 
 // Auth Guard
 auth.onAuthStateChanged((user) => {
   if (!user) {
+    if (invoicesUnsubscribe) {
+      invoicesUnsubscribe();
+      invoicesUnsubscribe = null;
+    }
+    invoicePageInitialized = false;
     window.location.href = "admin-login.html";
-  } else {
+  } else if (!invoicePageInitialized) {
+    invoicePageInitialized = true;
     initInvoicePage();
   }
 });
@@ -183,11 +191,15 @@ async function initInvoicePage() {
   await renderInvoiceHistory();
   setupEventListeners();
 
-  // Real-time synchronization with Firebase Firestore
-  if (typeof db !== "undefined" && db) {
+  // Real-time synchronization with Firebase Firestore (single guarded listener)
+  if (typeof db !== "undefined" && db && !invoicesUnsubscribe) {
     try {
-      db.collection("invoices").onSnapshot(() => {
-        renderInvoiceHistory();
+      let debounceTimer = null;
+      invoicesUnsubscribe = db.collection("invoices").onSnapshot(() => {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          renderInvoiceHistory();
+        }, 120);
       }, (err) => {
         console.error("[ZADA] Realtime sync invoices GAGAL:", err.code || "", err.message || err);
         showToast(`Sinkronisasi realtime mati (${err.code || "error"}). Tabel bisa ketinggalan data.`);
@@ -220,6 +232,9 @@ async function resetInvoiceForm() {
   document.getElementById("inv-dp").value = "0";
   document.getElementById("inv-payment-method").value = "QRIS EDC MANDIRI";
   document.getElementById("inv-status").value = "lunas";
+  if (document.getElementById("inv-due-date")) {
+    document.getElementById("inv-due-date").value = "";
+  }
   // Default notes is empty so cashier can input
   document.getElementById("inv-notes").value = "";
   const presetSelect = document.getElementById("inv-package-preset");
@@ -873,10 +888,23 @@ async function saveCurrentInvoice() {
 
   const servedBy = (document.getElementById("inv-served-by")?.value || "Fatih").trim();
 
+  const totalAmountVal = parseInt(document.getElementById("calc-total").textContent.replace(/[^0-9]/g, ""), 10) || 0;
+  const paymentStatusVal = document.getElementById("inv-status").value;
+  const dpInputVal = parseInt(document.getElementById("inv-dp").value, 10) || 0;
+  const paidAmountVal =
+    paymentStatusVal === "lunas"
+      ? totalAmountVal
+      : paymentStatusVal === "pending"
+        ? 0
+        : dpInputVal;
+  const remainingVal = Math.max(0, totalAmountVal - paidAmountVal);
+  const dueDateVal = document.getElementById("inv-due-date")?.value?.trim() || null;
+
   const invoiceData = {
     id: document.getElementById("inv-id").value || undefined,
     invoiceNumber: document.getElementById("inv-number").value.trim() || generateInvoiceNumber(),
     date: document.getElementById("inv-date").value,
+    dueDate: dueDateVal,
     servedBy: servedBy,
     adminName: servedBy,
     clientName: clientName,
@@ -888,11 +916,13 @@ async function saveCurrentInvoice() {
     items: invoiceItems,
     subtotal: invoiceItems.reduce((acc, item) => acc + (item.total || 0), 0),
     discount: parseInt(document.getElementById("inv-discount").value, 10) || 0,
-    totalAmount: parseInt(document.getElementById("calc-total").textContent.replace(/[^0-9]/g, ""), 10) || 0,
-    downPayment: parseInt(document.getElementById("inv-dp").value, 10) || 0,
-    remainingBalance: parseInt(document.getElementById("calc-remaining").textContent.replace(/[^0-9]/g, ""), 10) || 0,
+    totalAmount: totalAmountVal,
+    amount: totalAmountVal,
+    downPayment: paidAmountVal,
+    paidAmount: paidAmountVal,
+    remainingBalance: remainingVal,
     paymentMethod: document.getElementById("inv-payment-method").value,
-    paymentStatus: document.getElementById("inv-status").value,
+    paymentStatus: paymentStatusVal,
     notes: cleanNotes(document.getElementById("inv-notes").value)
   };
 
@@ -1225,9 +1255,12 @@ function loadInvoiceIntoEditor(invoiceData) {
   document.getElementById("inv-service-type").value = invoiceData.serviceType || "studio";
   document.getElementById("inv-service-title").value = invoiceData.serviceTitle || "Layanan Foto";
   document.getElementById("inv-discount").value = invoiceData.discount || 0;
-  document.getElementById("inv-dp").value = invoiceData.downPayment || 0;
+  document.getElementById("inv-dp").value = invoiceData.paidAmount ?? invoiceData.downPayment ?? 0;
   document.getElementById("inv-payment-method").value = invoiceData.paymentMethod || "QRIS EDC MANDIRI";
   document.getElementById("inv-status").value = invoiceData.paymentStatus || "lunas";
+  if (document.getElementById("inv-due-date")) {
+    document.getElementById("inv-due-date").value = invoiceData.dueDate ? String(invoiceData.dueDate).slice(0, 10) : "";
+  }
   document.getElementById("inv-notes").value = cleanNotes(invoiceData.notes);
 
   invoiceItems = Array.isArray(invoiceData.items) && invoiceData.items.length

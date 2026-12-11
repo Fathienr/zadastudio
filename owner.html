@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Dashboard Owner — ZADA STUDIO</title>
+<link rel="icon" type="image/png" href="zadastudio.png" />
+<link rel="apple-touch-icon" href="zadastudio.png" />
+<link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="css/owner.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" />
+</head>
+<body class="owner-body">
+
+<header class="owner-header">
+  <div class="container owner-header__inner">
+    <a href="owner.html" class="owner-brand">
+      <img src="zadastudio.png" alt="ZADA STUDIO Logo" class="navbar__brand-mark" />
+      <span class="owner-brand__title">
+        <strong>ZADA STUDIO</strong>
+        <small>Dashboard Owner &amp; Ringkasan Usaha</small>
+      </span>
+    </a>
+
+    <div class="owner-header__controls" id="owner-header-controls" style="display: none;">
+      <label for="owner-month-picker" style="font-size: 0.78rem; color: var(--color-muted); white-space: nowrap;">Bulan Acuan:</label>
+      <input type="month" id="owner-month-picker" class="owner-month-input" aria-label="Pilih bulan acuan keuangan" />
+
+      <div class="owner-header__nav">
+        <a href="admin-dashboard.html" class="btn btn-outline btn-xs" style="text-decoration: none;">Admin Yearbook</a>
+        <a href="admin-invoice.html" class="btn btn-outline btn-xs" style="text-decoration: none;">Pembuat Struk</a>
+        <button type="button" class="btn btn-outline btn-xs" id="btn-owner-refresh">Muat Ulang</button>
+        <button type="button" class="theme-toggle" id="ownerThemeToggle" aria-label="Ganti Tema Terang / Gelap">
+          <span class="theme-toggle__icon theme-toggle__icon--sun" aria-hidden="true">☀️</span>
+          <span class="theme-toggle__icon theme-toggle__icon--moon" aria-hidden="true">🌙</span>
+          <span class="theme-toggle__label">Light</span>
+        </button>
+      </div>
+
+      <span class="owner-role-text" id="owner-role-badge">Peran: <strong>—</strong></span>
+      <button type="button" class="btn btn-outline btn-xs" id="btn-owner-logout">Keluar</button>
+    </div>
+  </div>
+</header>
+
+<main class="owner-main">
+  <div class="container">
+
+    <!-- Auth Checking Gate -->
+    <div id="owner-loading-gate" class="owner-gate-box">
+      <p style="margin: 0; color: var(--color-text-dim); font-size: 0.92rem;">Memverifikasi sesi dan hak akses Dashboard Owner...</p>
+    </div>
+
+    <!-- Unauthorized Gate -->
+    <div id="owner-denied-gate" class="owner-gate-box" style="display: none;">
+      <h2 style="margin-top: 0;">Akses Terbatas</h2>
+      <p id="owner-denied-msg" style="color: var(--color-text-dim); font-size: 0.9rem; line-height: 1.5;"></p>
+      <div class="owner-uid-box" id="denied-uid-box" style="display: none;"></div>
+      <div style="display: flex; justify-content: center; gap: 0.6rem; flex-wrap: wrap; margin-top: 1.25rem;">
+        <button type="button" class="btn btn-outline btn-sm" id="btn-denied-copy-uid" style="display: none;">Salin UID</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-denied-logout">Keluar &amp; Login Ulang</button>
+        <a href="index.html" class="btn btn-outline btn-sm" style="text-decoration: none;">Website Utama</a>
+      </div>
+    </div>
+
+    <!-- Main Authorized Dashboard Shell -->
+    <div id="owner-dashboard-shell" style="display: none;">
+
+      <!-- Hero Context & Quick Input Actions -->
+      <div class="owner-hero-bar">
+        <div>
+          <span class="eyebrow">Ringkasan Operasional &amp; Keuangan</span>
+          <h1>Kondisi Usaha ZADA Studio</h1>
+          <div class="owner-hero-meta" id="owner-context-line">Zona waktu Asia/Jakarta (WIB)</div>
+        </div>
+        <div class="owner-actions-bar">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-open-project-modal">+ Target / Proyek</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-open-event-modal">+ Jadwal</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-open-lead-modal">+ Calon Klien</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-open-order-modal">+ Order / Tagihan</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-open-payment-modal">Catat Pembayaran</button>
+        </div>
+      </div>
+
+      <!-- Optional Rules / Permission Warning Banner -->
+      <div id="owner-error-banner" class="owner-banner owner-banner--danger" style="display: none;"></div>
+
+      <!-- ZONA 1: PERLU PERHATIAN -->
+      <section class="owner-section" aria-labelledby="sec-attention-title">
+        <div class="owner-section__head">
+          <div>
+            <h2 class="owner-section__title" id="sec-attention-title">Perlu Perhatian</h2>
+            <span class="owner-section__sub">Masalah aktif, deadline 7 hari ke depan, dan piutang jatuh tempo</span>
+          </div>
+          <span class="owner-section__sub mono-num" id="attention-total-label">0 item perlu tindakan</span>
+        </div>
+
+        <div class="attention-grid" id="attention-grid">
+          <div class="owner-skeleton"></div>
+          <div class="owner-skeleton"></div>
+          <div class="owner-skeleton"></div>
+        </div>
+      </section>
+
+      <!-- ZONA 2: PROGRES PROYEK -->
+      <section class="owner-section" aria-labelledby="sec-projects-title">
+        <div class="owner-section__head">
+          <div>
+            <h2 class="owner-section__title" id="sec-projects-title">Progres Proyek</h2>
+            <span class="owner-section__sub">Sumber tunggal tahap produksi sekolah (1–6) &amp; proyek studio / photo booth</span>
+          </div>
+          <span class="owner-section__sub mono-num" id="projects-summary-line">0 proyek</span>
+        </div>
+
+        <div class="owner-panel">
+          <div class="owner-filter-bar">
+            <div class="owner-tab-strip" id="project-stage-filters">
+              <button type="button" class="owner-tab-btn is-active" data-stage-filter="all">Semua</button>
+              <button type="button" class="owner-tab-btn" data-stage-filter="overdue">Telat</button>
+              <button type="button" class="owner-tab-btn" data-stage-filter="1">1 Konsep</button>
+              <button type="button" class="owner-tab-btn" data-stage-filter="2">2 Produksi</button>
+              <button type="button" class="owner-tab-btn" data-stage-filter="3">3 Revisi</button>
+              <button type="button" class="owner-tab-btn" data-stage-filter="4">4 Flipbook</button>
+              <button type="button" class="owner-tab-btn" data-stage-filter="5">5 Cetak</button>
+              <button type="button" class="owner-tab-btn" data-stage-filter="6">6 Arsip</button>
+              <button type="button" class="owner-tab-btn" data-stage-filter="completed">Selesai</button>
+            </div>
+
+            <select id="project-service-filter" class="owner-select-sm" aria-label="Filter layanan proyek">
+              <option value="all">Semua Layanan</option>
+              <option value="yearbook">Yearbook Sekolah</option>
+              <option value="studio">Foto Studio</option>
+              <option value="photobooth">Photo Booth</option>
+            </select>
+          </div>
+
+          <div class="owner-table-wrap">
+            <table class="owner-table">
+              <thead>
+                <tr>
+                  <th>Klien / Sekolah</th>
+                  <th>Layanan &amp; PIC</th>
+                  <th>Tahap Produksi</th>
+                  <th>Target Selesai</th>
+                  <th>Status</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="projects-table-body">
+                <tr><td colspan="6" class="owner-empty-box">Memuat data proyek...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ZONA 3: JADWAL 14 HARI & CALON KLIEN -->
+      <section class="owner-section" aria-labelledby="sec-ops-title">
+        <h2 class="owner-section__title" id="sec-ops-title" style="margin-bottom: 0.85rem;">Jadwal &amp; Pipeline Calon Klien</h2>
+        <div class="owner-split-grid">
+
+          <!-- Jadwal 14 Hari -->
+          <div class="owner-panel">
+            <div class="owner-section__head">
+              <div>
+                <h3 style="margin: 0; font-size: 0.96rem; font-weight: 600;">Jadwal 14 Hari ke Depan</h3>
+                <span class="owner-section__sub" id="schedule-subtitle">Pemotretan &amp; acara kru</span>
+              </div>
+              <button type="button" class="btn btn-outline btn-xs" id="btn-inline-add-event">+ Tambah Jadwal</button>
+            </div>
+            <div class="gcal-sync-bar" id="gcal-sync-bar"></div>
+            <div class="schedule-list" id="schedule-list">
+              <div class="owner-empty-box">Memuat jadwal...</div>
+            </div>
+          </div>
+
+          <!-- Pipeline Calon Klien -->
+          <div class="owner-panel">
+            <div class="owner-section__head">
+              <div>
+                <h3 style="margin: 0; font-size: 0.96rem; font-weight: 600;">Calon Klien</h3>
+                <span class="owner-section__sub">Status penawaran &amp; tindak lanjut &gt; 7 hari</span>
+              </div>
+              <button type="button" class="btn btn-outline btn-xs" id="btn-inline-add-lead">+ Tambah Klien</button>
+            </div>
+
+            <div class="leads-summary-strip" id="leads-summary-strip">
+              <div class="leads-counter-box"><span>Tanya</span><strong id="lead-cnt-tanya">0</strong></div>
+              <div class="leads-counter-box"><span>Ditawari</span><strong id="lead-cnt-ditawari">0</strong></div>
+              <div class="leads-counter-box"><span>Deal</span><strong id="lead-cnt-deal" class="text-green">0</strong></div>
+              <div class="leads-counter-box"><span>Batal</span><strong id="lead-cnt-batal">0</strong></div>
+            </div>
+
+            <div class="leads-list" id="leads-list">
+              <div class="owner-empty-box">Memuat calon klien...</div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- ZONA 4: RINGKASAN BULAN INI & PER LAYANAN -->
+      <section class="owner-section" aria-labelledby="sec-finance-title">
+        <div class="owner-section__head">
+          <div>
+            <h2 class="owner-section__title" id="sec-finance-title">Ringkasan Keuangan &amp; Performa Layanan</h2>
+            <span class="owner-section__sub" id="finance-period-label">Omzet order aktif &amp; kas diterima bulan ini (WIB)</span>
+          </div>
+          <div style="display: flex; gap: 0.45rem; flex-wrap: wrap;">
+            <button type="button" class="btn btn-outline btn-xs" id="btn-inline-add-order">+ Order / Tagihan</button>
+            <button type="button" class="btn btn-primary btn-xs" id="btn-inline-add-payment">Catat Pembayaran</button>
+          </div>
+        </div>
+
+        <!-- 5 KPI Cards -->
+        <div class="kpi-grid-5" id="finance-kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-card__label">Order Masuk</span>
+            <strong class="kpi-card__value" id="kpi-orders-count">0</strong>
+            <span class="kpi-card__hint mono-num" id="kpi-orders-hint">Bulan lalu: 0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">Omzet (Order Aktif)</span>
+            <strong class="kpi-card__value" id="kpi-omzet">Rp 0</strong>
+            <span class="kpi-card__hint mono-num" id="kpi-omzet-hint">Bulan lalu: Rp 0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">Kas Diterima</span>
+            <strong class="kpi-card__value text-green" id="kpi-cash">Rp 0</strong>
+            <span class="kpi-card__hint mono-num" id="kpi-cash-hint">Bulan lalu: Rp 0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">Belum Lunas</span>
+            <strong class="kpi-card__value text-amber" id="kpi-unpaid">Rp 0</strong>
+            <span class="kpi-card__hint mono-num" id="kpi-unpaid-hint">0 tagihan aktif</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">Proyek Selesai</span>
+            <strong class="kpi-card__value" id="kpi-completed">0</strong>
+            <span class="kpi-card__hint" id="kpi-completed-hint">Selesai bulan acuan</span>
+          </div>
+        </div>
+
+        <!-- Per Layanan Comparison -->
+        <div class="service-grid" id="service-breakdown-grid" style="margin-bottom: 1rem;">
+          <div class="owner-skeleton"></div>
+          <div class="owner-skeleton"></div>
+          <div class="owner-skeleton"></div>
+        </div>
+
+        <!-- Unpaid Invoices & Recent Transactions Ledger -->
+        <div class="owner-panel">
+          <div class="owner-filter-bar">
+            <div>
+              <strong style="font-size: 0.94rem;">Daftar Tagihan &amp; Pembayaran</strong>
+              <span class="owner-section__sub" style="display: block;">Terintegrasi langsung dengan struk digital &amp; pembayaran termin</span>
+            </div>
+            <div class="owner-tab-strip" id="finance-ledger-tabs">
+              <button type="button" class="owner-tab-btn is-active" data-ledger-tab="unpaid">Belum Lunas</button>
+              <button type="button" class="owner-tab-btn" data-ledger-tab="all-invoices">Semua Tagihan</button>
+              <button type="button" class="owner-tab-btn" data-ledger-tab="payments">Riwayat Kas Masuk</button>
+            </div>
+          </div>
+
+          <div class="owner-table-wrap">
+            <table class="owner-table">
+              <thead id="finance-ledger-head"></thead>
+              <tbody id="finance-ledger-body">
+                <tr><td colspan="6" class="owner-empty-box">Memuat data keuangan...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</main>
+
+<!-- ==================== MODAL 1: TARGET / PROYEK ==================== -->
+<div class="modal-overlay" id="modal-project">
+  <div class="modal">
+    <h2 id="modal-project-title">Atur Target / Tambah Proyek</h2>
+    <form id="form-project">
+      <input type="hidden" id="prj-id" />
+      <input type="hidden" id="prj-school-id" />
+      <div class="form-grid">
+        <div class="field full" id="prj-school-picker-wrap">
+          <label for="prj-school-picker">Pilih Sekolah (Yearbook) atau Proyek Layanan Lain</label>
+          <select id="prj-school-picker">
+            <option value="__custom__">Proyek Studio / Photo Booth (Non-Sekolah)</option>
+          </select>
+          <p class="field-hint">Untuk sekolah Yearbook, tahap produksi 1–6 dan status selesai tetap membaca dari data sekolah di Admin Dashboard.</p>
+        </div>
+        <div class="field">
+          <label for="prj-service">Layanan</label>
+          <select id="prj-service" required>
+            <option value="yearbook">Yearbook</option>
+            <option value="studio">Foto Studio</option>
+            <option value="photobooth">Photo Booth</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="prj-target-date">Target Selesai (WIB)</label>
+          <input type="date" id="prj-target-date" />
+        </div>
+        <div class="field full">
+          <label for="prj-client-name">Nama Klien / Sekolah</label>
+          <input type="text" id="prj-client-name" placeholder="mis. SMAN 1 Tangerang / Acara Wisuda" required />
+        </div>
+        <div class="field full">
+          <label for="prj-pic">Penanggung Jawab / PIC</label>
+          <input type="text" id="prj-pic" placeholder="mis. Fatih / Tim Layout" />
+        </div>
+        <div class="field full" id="prj-completed-wrap" style="display: none;">
+          <label class="checkbox-field">
+            <input type="checkbox" id="prj-completed" />
+            <span>Tandai proyek ini sudah selesai</span>
+          </label>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" data-close-modal="modal-project">Batal</button>
+        <button type="submit" class="btn btn-primary" id="btn-save-project">Simpan Proyek</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ==================== MODAL 2: JADWAL (EVENTS) ==================== -->
+<div class="modal-overlay" id="modal-event">
+  <div class="modal">
+    <h2 id="modal-event-title">Tambah Jadwal Pemotretan / Acara</h2>
+    <form id="form-event">
+      <input type="hidden" id="evt-id" />
+      <div class="form-grid">
+        <div class="field full">
+          <label for="evt-title">Judul Jadwal / Klien</label>
+          <input type="text" id="evt-title" placeholder="mis. Sesi Foto SMAN 3 · Photo Booth Pernikahan" required />
+        </div>
+        <div class="field">
+          <label for="evt-service">Layanan</label>
+          <select id="evt-service" required>
+            <option value="yearbook">Yearbook</option>
+            <option value="studio">Foto Studio</option>
+            <option value="photobooth">Photo Booth</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="evt-type">Jenis Kegiatan</label>
+          <select id="evt-type" required>
+            <option value="pemotretan">Pemotretan</option>
+            <option value="acara">Acara / Event</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="evt-date">Tanggal (WIB)</label>
+          <input type="date" id="evt-date" required />
+        </div>
+        <div class="field">
+          <label for="evt-time">Jam Mulai (WIB)</label>
+          <input type="time" id="evt-time" value="09:00" required />
+        </div>
+        <div class="field">
+          <label for="evt-duration">Perkiraan Durasi (Menit)</label>
+          <input type="number" id="evt-duration" min="30" max="720" step="30" value="120" />
+        </div>
+        <div class="field">
+          <label for="evt-location">Lokasi</label>
+          <input type="text" id="evt-location" placeholder="mis. Studio A / Aula Sekolah" />
+        </div>
+        <div class="field full">
+          <label for="evt-team">Tim / Kru Bertugas (pisahkan dengan koma)</label>
+          <input type="text" id="evt-team" placeholder="mis. Fatih, Zidan, Alta" />
+          <p class="field-hint">Nama kru yang sama pada jam beririsan otomatis ditandai sebagai jadwal bentrok.</p>
+        </div>
+        <div class="field full" id="evt-conflict-preview" style="display: none;"></div>
+        <div class="field full">
+          <label for="evt-notes">Catatan Lapangan</label>
+          <textarea id="evt-notes" rows="2" placeholder="Opsional: perlengkapan khusus atau kontak panitia"></textarea>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" data-close-modal="modal-event">Batal</button>
+        <button type="submit" class="btn btn-primary" id="btn-save-event">Simpan Jadwal</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ==================== MODAL 3: CALON KLIEN (LEADS) ==================== -->
+<div class="modal-overlay" id="modal-lead">
+  <div class="modal">
+    <h2 id="modal-lead-title">Tambah Calon Klien</h2>
+    <form id="form-lead">
+      <input type="hidden" id="lead-id" />
+      <div class="form-grid">
+        <div class="field full">
+          <label for="lead-name">Nama Calon Klien / Sekolah</label>
+          <input type="text" id="lead-name" placeholder="mis. Panitia BTS SMA 8 / Kak Nanda" required />
+        </div>
+        <div class="field">
+          <label for="lead-service">Layanan Diminati</label>
+          <select id="lead-service" required>
+            <option value="yearbook">Yearbook</option>
+            <option value="photobooth">Photo Booth</option>
+            <option value="studio">Foto Studio</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="lead-status">Status Pipeline</label>
+          <select id="lead-status" required>
+            <option value="tanya">Tanya</option>
+            <option value="ditawari">Ditawari</option>
+            <option value="deal">Deal</option>
+            <option value="batal">Batal</option>
+          </select>
+        </div>
+        <div class="field full">
+          <label for="lead-contact">Kontak / No. WhatsApp</label>
+          <input type="text" id="lead-contact" placeholder="mis. 081234567890" />
+        </div>
+        <div class="field full">
+          <label for="lead-notes">Catatan Penawaran</label>
+          <textarea id="lead-notes" rows="2" placeholder="mis. Minta penawaran paket 180 siswa + photobooth wisuda"></textarea>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" data-close-modal="modal-lead">Batal</button>
+        <button type="submit" class="btn btn-primary" id="btn-save-lead">Simpan Calon Klien</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ==================== MODAL 4: ORDER & TAGIHAN BARU ==================== -->
+<div class="modal-overlay" id="modal-order">
+  <div class="modal">
+    <h2>Tambah Order &amp; Tagihan Baru</h2>
+    <form id="form-order">
+      <div class="form-grid">
+        <div class="field">
+          <label for="ord-service">Layanan</label>
+          <select id="ord-service" required>
+            <option value="studio">Foto Studio</option>
+            <option value="photobooth">Photo Booth</option>
+            <option value="yearbook">Yearbook</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="ord-date">Tanggal Order (WIB)</label>
+          <input type="date" id="ord-date" required />
+        </div>
+        <div class="field full">
+          <label for="ord-client-name">Nama Klien / Instansi</label>
+          <input type="text" id="ord-client-name" placeholder="mis. SMAN 2 Kota / Keluarga Bpk. Hendra" required />
+        </div>
+        <div class="field">
+          <label for="ord-client-phone">No. WhatsApp Klien</label>
+          <input type="tel" id="ord-client-phone" placeholder="0812..." />
+        </div>
+        <div class="field">
+          <label for="ord-service-title">Nama Paket</label>
+          <input type="text" id="ord-service-title" placeholder="mis. Paket Hardcover 150 Eks" required />
+        </div>
+        <div class="field">
+          <label for="ord-total">Total Nilai Order (Rp)</label>
+          <input type="number" id="ord-total" min="0" step="1000" required />
+        </div>
+        <div class="field">
+          <label for="ord-initial-paid">Pembayaran Awal / DP (Rp)</label>
+          <input type="number" id="ord-initial-paid" min="0" step="1000" value="0" />
+        </div>
+        <div class="field">
+          <label for="ord-due-date">Jatuh Tempo Pelunasan</label>
+          <input type="date" id="ord-due-date" />
+        </div>
+        <div class="field">
+          <label for="ord-method">Metode Bayar</label>
+          <select id="ord-method">
+            <option value="TRANSFER BCA">Transfer BCA</option>
+            <option value="QRIS EDC MANDIRI">QRIS EDC Mandiri</option>
+            <option value="CASH">Cash</option>
+          </select>
+        </div>
+        <div class="field full">
+          <label class="checkbox-field">
+            <input type="checkbox" id="ord-create-invoice" checked />
+            <span>Sekaligus buat dokumen tagihan / struk digital di koleksi invoices</span>
+          </label>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" data-close-modal="modal-order">Batal</button>
+        <button type="submit" class="btn btn-primary" id="btn-save-order">Simpan Order</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ==================== MODAL 5: CATAT PEMBAYARAN (TRANSAKSI ATOMIK) ==================== -->
+<div class="modal-overlay" id="modal-payment">
+  <div class="modal">
+    <h2>Catat Pembayaran Tagihan</h2>
+    <form id="form-payment">
+      <div class="form-grid">
+        <div class="field full">
+          <label for="pay-invoice-id">Pilih Tagihan Belum Lunas</label>
+          <select id="pay-invoice-id" required></select>
+        </div>
+        <div class="field full" id="pay-invoice-summary" style="padding: 0.75rem 0.9rem; border-radius: 8px; border: 1px solid var(--glass-border); background: var(--color-surface-2); font-size: 0.84rem;">
+          Pilih tagihan untuk melihat rincian sisa pembayaran.
+        </div>
+        <div class="field">
+          <label for="pay-amount">Nominal Dibayarkan (Rp)</label>
+          <div style="display: flex; gap: 0.4rem;">
+            <input type="number" id="pay-amount" min="1" step="1000" required style="flex: 1;" />
+            <button type="button" class="btn btn-outline btn-xs" id="btn-pay-full">Lunasi</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="pay-date">Tanggal Bayar (WIB)</label>
+          <input type="date" id="pay-date" required />
+        </div>
+        <div class="field">
+          <label for="pay-method">Metode Pembayaran</label>
+          <select id="pay-method">
+            <option value="TRANSFER BCA">Transfer BCA</option>
+            <option value="QRIS EDC MANDIRI">QRIS EDC Mandiri</option>
+            <option value="CASH">Cash</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="pay-note">Catatan Termin</label>
+          <input type="text" id="pay-note" placeholder="mis. Termin 2 / Pelunasan" />
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" data-close-modal="modal-payment">Batal</button>
+        <button type="submit" class="btn btn-primary" id="btn-save-payment">Simpan Pembayaran</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ==================== MODAL 6: KONFIRMASI HAPUS / BATAL ==================== -->
+<div class="modal-overlay" id="modal-confirm">
+  <div class="modal" style="width: min(420px, 100%);">
+    <h2 id="confirm-title">Konfirmasi</h2>
+    <p id="confirm-message" style="color: var(--color-text-dim); font-size: 0.9rem; margin-bottom: 1.25rem;"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-outline" data-close-modal="modal-confirm">Batal</button>
+      <button type="button" class="btn btn-danger" id="btn-confirm-proceed">Ya, Lanjutkan</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script defer src="js/firebase-init.js"></script>
+<script defer src="js/data.js"></script>
+<script defer src="js/zada-common.js"></script>
+<script defer src="js/owner/metrics.js"></script>
+<script defer src="js/owner/auth.js"></script>
+<script defer src="js/owner/calendar.js"></script>
+<script defer src="js/owner/data.js"></script>
+<script defer src="js/owner/render.js"></script>
+</body>
+</html>
