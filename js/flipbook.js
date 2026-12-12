@@ -158,6 +158,7 @@
       this.isSwitchingQuality = false;
 
       this.pdfDoc = null;
+      this.pdfLoadingTask = null;
       this.totalPages = 0;
       this.currentPage = 1; // 1-indexed
       this.zoomIdx = 0;
@@ -483,6 +484,7 @@
 
       if (supportsByteRange && initialData && initialData.byteLength > 0) {
         const MAX_SUBRANGE_BYTES = 1048576; // 1 MB max per serverless/proxy HTTP call
+        const MAX_CONCURRENT_SUBRANGES = 3;
         class ZadaRangeTransport extends pdfjsLib.PDFDataRangeTransport {
           constructor(length, firstChunk) {
             super(length, firstChunk, false);
@@ -492,7 +494,7 @@
 
           async _fetchSubRange(offset, subEnd) {
             for (let attempt = 0; attempt < 2; attempt++) {
-              if (this._aborted) return;
+              if (this._aborted) return null;
               const controller = new AbortController();
               this._controllers.add(controller);
               try {
@@ -512,31 +514,72 @@
                   throw new Error(`Gagal memuat bagian PDF (HTTP ${res.status}).`);
                 }
                 const ab = await res.arrayBuffer();
-                if (!this._aborted) {
-                  this.onDataRange(offset, new Uint8Array(ab));
-                }
-                return;
+                return new Uint8Array(ab);
               } catch (err) {
-                if (this._aborted || err?.name === 'AbortError') return;
+                if (this._aborted || err?.name === 'AbortError') return null;
                 if (attempt === 0) {
                   await new Promise((r) => setTimeout(r, 250));
                   continue;
                 }
                 console.warn(`[ZadaFlipbook] range fetch error ${offset}-${subEnd - 1}:`, err);
+                return null;
               } finally {
                 this._controllers.delete(controller);
               }
             }
+            return null;
           }
 
           requestDataRange(begin, end) {
             if (this._aborted || begin >= end) return;
             const cappedEnd = Math.min(end, this.length);
+            const slices = [];
+            for (let offset = begin; offset < cappedEnd; offset += MAX_SUBRANGE_BYTES) {
+              slices.push({
+                offset,
+                subEnd: Math.min(offset + MAX_SUBRANGE_BYTES, cappedEnd),
+              });
+            }
+
             (async () => {
-              for (let offset = begin; offset < cappedEnd; offset += MAX_SUBRANGE_BYTES) {
-                if (this._aborted) break;
-                const subEnd = Math.min(offset + MAX_SUBRANGE_BYTES, cappedEnd);
-                await this._fetchSubRange(offset, subEnd);
+              // Fast path: single <=1MB range
+              if (slices.length === 1) {
+                const chunk = await this._fetchSubRange(slices[0].offset, slices[0].subEnd);
+                if (!this._aborted && chunk) {
+                  this.onDataRange(begin, chunk);
+                }
+                return;
+              }
+
+              // PDF.js matches rangeReader by exact `begin` and closes it on the first onDataRange() call.
+              // Fetch bounded <=1MB subranges in parallel, then assemble into one contiguous buffer for `begin`.
+              const parts = new Array(slices.length);
+              let cursor = 0;
+              const workerCount = Math.min(MAX_CONCURRENT_SUBRANGES, slices.length);
+
+              const runWorker = async () => {
+                while (!this._aborted) {
+                  const idx = cursor++;
+                  if (idx >= slices.length) break;
+                  const { offset, subEnd } = slices[idx];
+                  const chunk = await this._fetchSubRange(offset, subEnd);
+                  if (!chunk) return;
+                  parts[idx] = chunk;
+                }
+              };
+
+              await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+              if (this._aborted || parts.some((p) => !p)) return;
+
+              const totalBytes = parts.reduce((sum, p) => sum + p.byteLength, 0);
+              const combined = new Uint8Array(totalBytes);
+              let writeOffset = 0;
+              for (const part of parts) {
+                combined.set(part, writeOffset);
+                writeOffset += part.byteLength;
+              }
+              if (!this._aborted) {
+                this.onDataRange(begin, combined);
               }
             })();
           }
@@ -559,7 +602,8 @@
       }
 
       const loadingTask = pdfjsLib.getDocument(docOptions);
-      return loadingTask.promise;
+      const doc = await loadingTask.promise;
+      return { doc, loadingTask };
     }
 
     async init() {
@@ -572,8 +616,15 @@
           : 'Menghubungkan ke dokumen PDF (Mode Hemat)…';
 
       try {
-        this.pdfDoc = await this._openPdfDocument(this._getActivePdfUrl());
-        if (this.destroyed) return;
+        const opened = await this._openPdfDocument(this._getActivePdfUrl());
+        if (this.destroyed) {
+          try {
+            await opened.loadingTask.destroy();
+          } catch {}
+          return;
+        }
+        this.pdfLoadingTask = opened.loadingTask;
+        this.pdfDoc = opened.doc;
 
         this.totalPages = this.pdfDoc.numPages;
         this.pageInputEl.max = String(this.totalPages);
@@ -639,7 +690,7 @@
 
       // Dual-source edition: seamlessly swap Lite <-> HD PDF at the exact current page
       const prevMode = this.qualityMode;
-      const prevDoc = this.pdfDoc;
+      const prevTask = this.pdfLoadingTask;
       const savedPage = this.currentPage;
 
       this.isSwitchingQuality = true;
@@ -659,18 +710,19 @@
         nextMode === 'hd' ? 'Beralih ke versi HD…' : 'Beralih ke versi Hemat Kuota…';
 
       try {
-        const nextDoc = await this._openPdfDocument(this._getActivePdfUrl());
+        const opened = await this._openPdfDocument(this._getActivePdfUrl());
         if (this.destroyed) {
           try {
-            await nextDoc.destroy();
+            await opened.loadingTask.destroy();
           } catch {}
           return;
         }
 
-        this.pdfDoc = nextDoc;
-        if (prevDoc) {
+        this.pdfLoadingTask = opened.loadingTask;
+        this.pdfDoc = opened.doc;
+        if (prevTask) {
           try {
-            await prevDoc.destroy();
+            await prevTask.destroy();
           } catch {}
         }
 
@@ -912,10 +964,8 @@
         }
       }
 
-      // Render visible spread pages first, then neighbors (HD mode only)
-      for (const pNum of spread) {
-        await this._ensurePageRendered(pNum, forceHighRes);
-      }
+      // Render visible spread pages concurrently first, then neighbors (HD mode only)
+      await Promise.all(spread.map((pNum) => this._ensurePageRendered(pNum, forceHighRes)));
       if (!isHemat) {
         for (const pNum of priorityQueue) {
           if (!spread.includes(pNum) && !this.destroyed) {
@@ -1167,11 +1217,13 @@
           this.pageFlip.destroy();
         } catch {}
       }
-      if (this.pdfDoc) {
+      if (this.pdfLoadingTask) {
         try {
-          this.pdfDoc.destroy();
+          this.pdfLoadingTask.destroy();
         } catch {}
+        this.pdfLoadingTask = null;
       }
+      this.pdfDoc = null;
     }
   }
 

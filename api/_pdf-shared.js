@@ -10,6 +10,7 @@ const FIREBASE_CERTS_URL =
 // Short-lived caches (in-memory per warm instance)
 let cachedCerts = { certs: null, expiresAt: 0 };
 const driveResolvedCache = new Map(); // fileId -> { url, cookie, expiresAt }
+const driveResolveInflight = new Map(); // fileId -> Promise<{ url, cookie } | null>
 const DRIVE_CACHE_TTL_MS = 10 * 60 * 1000;
 const MAX_REDIRECTS = 6;
 const UPSTREAM_TIMEOUT_MS = 20000;
@@ -333,8 +334,9 @@ export async function fetchPdfUpstream(rawUrl, { method = 'GET', rangeHeader = '
     return safeFetchFollowRedirects(rawUrl, { method, headers: reqHeaders });
   }
 
-  const cached = driveResolvedCache.get(driveId);
-  if (cached && cached.expiresAt > Date.now()) {
+  const tryCachedDrive = async () => {
+    const cached = driveResolvedCache.get(driveId);
+    if (!cached || cached.expiresAt <= Date.now()) return null;
     try {
       const attempt = await safeFetchFollowRedirects(cached.url, {
         method,
@@ -350,63 +352,89 @@ export async function fetchPdfUpstream(rawUrl, { method = 'GET', rangeHeader = '
       } catch {}
     } catch {}
     driveResolvedCache.delete(driveId);
+    return null;
+  };
+
+  const hit = await tryCachedDrive();
+  if (hit) return hit;
+
+  const pendingResolve = driveResolveInflight.get(driveId);
+  if (pendingResolve) {
+    try {
+      await pendingResolve;
+    } catch {}
+    const postHit = await tryCachedDrive();
+    if (postHit) return postHit;
   }
 
-  const candidateUrls = [
-    `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveId)}&export=download&confirm=t`,
-    `https://drive.google.com/uc?export=download&confirm=t&id=${encodeURIComponent(driveId)}`,
-  ];
+  let releaseInflight;
+  const inflightPromise = new Promise((resolve) => {
+    releaseInflight = resolve;
+  });
+  driveResolveInflight.set(driveId, inflightPromise);
 
-  for (const candidate of candidateUrls) {
-    const first = await safeFetchFollowRedirects(candidate, {
-      method: method === 'HEAD' ? 'GET' : method,
-      headers: reqHeaders,
-    });
+  try {
+    const candidateUrls = [
+      `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveId)}&export=download&confirm=t`,
+      `https://drive.google.com/uc?export=download&confirm=t&id=${encodeURIComponent(driveId)}`,
+    ];
 
-    const ct = (first.res.headers.get('content-type') || '').toLowerCase();
-    if (!ct.includes('text/html')) {
-      if (first.res.status === 200 || first.res.status === 206) {
+    for (const candidate of candidateUrls) {
+      const first = await safeFetchFollowRedirects(candidate, {
+        method: method === 'HEAD' ? 'GET' : method,
+        headers: reqHeaders,
+      });
+
+      const ct = (first.res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('text/html')) {
+        if (first.res.status === 200 || first.res.status === 206) {
+          driveResolvedCache.set(driveId, {
+            url: first.finalUrl,
+            cookie: first.cookie,
+            expiresAt: Date.now() + DRIVE_CACHE_TTL_MS,
+          });
+        }
+        return first;
+      }
+
+      const html = await first.res.text();
+      const confirmedUrl = parseDriveConfirmHtml(html, driveId, first.finalUrl);
+      const second = await safeFetchFollowRedirects(confirmedUrl, {
+        method,
+        headers: reqHeaders,
+        cookie: first.cookie,
+      });
+
+      const secondCt = (second.res.headers.get('content-type') || '').toLowerCase();
+      if (!secondCt.includes('text/html') && (second.res.status === 200 || second.res.status === 206)) {
         driveResolvedCache.set(driveId, {
-          url: first.finalUrl,
-          cookie: first.cookie,
+          url: second.finalUrl,
+          cookie: second.cookie,
           expiresAt: Date.now() + DRIVE_CACHE_TTL_MS,
         });
+        return second;
       }
-      return first;
+
+      if (secondCt.includes('text/html')) {
+        const secondHtml = await second.res.text();
+        parseDriveConfirmHtml(secondHtml, driveId, second.finalUrl);
+      } else {
+        try {
+          await second.res.body?.cancel();
+        } catch {}
+      }
     }
 
-    const html = await first.res.text();
-    const confirmedUrl = parseDriveConfirmHtml(html, driveId, first.finalUrl);
-    const second = await safeFetchFollowRedirects(confirmedUrl, {
-      method,
-      headers: reqHeaders,
-      cookie: first.cookie,
-    });
-
-    const secondCt = (second.res.headers.get('content-type') || '').toLowerCase();
-    if (!secondCt.includes('text/html') && (second.res.status === 200 || second.res.status === 206)) {
-      driveResolvedCache.set(driveId, {
-        url: second.finalUrl,
-        cookie: second.cookie,
-        expiresAt: Date.now() + DRIVE_CACHE_TTL_MS,
-      });
-      return second;
+    throw Object.assign(
+      new Error('Gagal membaca PDF dari Google Drive. Pastikan link bersifat publik dan file berformat PDF.'),
+      { statusCode: 502 }
+    );
+  } finally {
+    if (driveResolveInflight.get(driveId) === inflightPromise) {
+      driveResolveInflight.delete(driveId);
     }
-
-    if (secondCt.includes('text/html')) {
-      const secondHtml = await second.res.text();
-      parseDriveConfirmHtml(secondHtml, driveId, second.finalUrl);
-    } else {
-      try {
-        await second.res.body?.cancel();
-      } catch {}
-    }
+    releaseInflight();
   }
-
-  throw Object.assign(
-    new Error('Gagal membaca PDF dari Google Drive. Pastikan link bersifat publik dan file berformat PDF.'),
-    { statusCode: 502 }
-  );
 }
 
 /* ==========================================================================
