@@ -58,6 +58,25 @@
     }
   }
 
+  function isPreviewOrLocalHost() {
+    const host = (root.location && root.location.hostname ? root.location.hostname : "").toLowerCase();
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host.endsWith(".run.app")
+    );
+  }
+
+  function getPrimaryFirebaseOptions() {
+    try {
+      const apps = firebase.apps || [];
+      const primary = apps.find((app) => app && app.name === "[DEFAULT]") || apps[0] || null;
+      return primary && primary.options && primary.options.apiKey ? primary.options : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function ensureGcalAuth() {
     if (gcalAuthInstance) return gcalAuthInstance;
     if (typeof firebase === "undefined" || typeof firebase.auth !== "function") {
@@ -65,11 +84,35 @@
     }
 
     if (!gcalConfigCache) {
-      const res = await fetch("/firebase-applet-config.json", { cache: "no-store" });
-      if (!res.ok) {
+      if (isPreviewOrLocalHost()) {
+        try {
+          const res = await fetch("/firebase-applet-config.json", { cache: "no-store" });
+          if (res.ok) {
+            gcalConfigCache = await res.json();
+          }
+        } catch {
+          // Fall back to primary Firebase config below
+        }
+      }
+
+      if (!gcalConfigCache) {
+        gcalConfigCache = getPrimaryFirebaseOptions();
+      }
+
+      if (!gcalConfigCache) {
+        try {
+          const res = await fetch("/firebase-applet-config.json", { cache: "no-store" });
+          if (res.ok) {
+            gcalConfigCache = await res.json();
+          }
+        } catch {
+          // Handled below
+        }
+      }
+
+      if (!gcalConfigCache) {
         throw new Error("Konfigurasi OAuth Google Calendar belum tersedia.");
       }
-      gcalConfigCache = await res.json();
     }
 
     const existingApp = (firebase.apps || []).find((app) => app && app.name === GCAL_APP_NAME);

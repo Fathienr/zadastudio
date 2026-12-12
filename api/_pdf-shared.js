@@ -10,11 +10,16 @@ const FIREBASE_CERTS_URL =
 // Short-lived caches (in-memory per warm instance)
 let cachedCerts = { certs: null, expiresAt: 0 };
 const driveResolvedCache = new Map(); // fileId -> { url, cookie, expiresAt }
-const driveResolveInflight = new Map(); // fileId -> Promise<{ url, cookie } | null>
+const driveResolveInflight = new Map(); // fileId -> Promise
+const driveFolderCache = new Map(); // folderId -> { data, expiresAt }
+const driveFolderInflight = new Map(); // folderId -> Promise
 const DRIVE_CACHE_TTL_MS = 10 * 60 * 1000;
+const DRIVE_FOLDER_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_REDIRECTS = 6;
 const UPSTREAM_TIMEOUT_MS = 20000;
 const VERCEL_SAFE_STREAM_LIMIT = 4 * 1024 * 1024; // Leave headroom under Vercel's 4.5MB serverless limit
+const IMAGE_FILE_EXT_RE = /\.(jpe?g|png|webp)$/i;
+const naturalPageCollator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
 function sendJson(res, statusCode, payload) {
   if (res.headersSent) return;
@@ -160,8 +165,31 @@ export async function assertSafePublicHttpsUrl(rawUrl) {
   return parsed;
 }
 
+export function extractGoogleDriveFolderId(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    if (host !== 'drive.google.com' && host !== 'docs.google.com') {
+      return null;
+    }
+
+    const folderMatch = u.pathname.match(/\/folders\/([a-zA-Z0-9_-]{10,})/);
+    if (folderMatch) return folderMatch[1];
+
+    if (/^\/(embeddedfolderview|folderview)\/?$/i.test(u.pathname)) {
+      const idParam = u.searchParams.get('id');
+      if (idParam && /^[a-zA-Z0-9_-]{10,}$/.test(idParam)) return idParam;
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function extractGoogleDriveFileId(rawUrl) {
   try {
+    if (extractGoogleDriveFolderId(rawUrl)) return null;
     const u = new URL(rawUrl);
     const host = u.hostname.toLowerCase();
     if (
@@ -190,6 +218,258 @@ export function isAnyFlipUrl(rawUrl) {
     return host === 'anyflip.com' || host.endsWith('.anyflip.com');
   } catch {
     return false;
+  }
+}
+
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, code) => {
+      const n = Number(code);
+      return Number.isFinite(n) && n > 0 ? String.fromCharCode(n) : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const n = parseInt(hex, 16);
+      return Number.isFinite(n) && n > 0 ? String.fromCharCode(n) : '';
+    });
+}
+
+function parseDriveEmbeddedFolderHtml(html) {
+  const lower = html.toLowerCase();
+  if (
+    lower.includes('servicelogin') ||
+    lower.includes('accounts.google.com') ||
+    lower.includes('you need access') ||
+    lower.includes('request access')
+  ) {
+    throw Object.assign(
+      new Error("Folder Google Drive masih privat. Ubah akses berbagi folder menjadi 'Siapa saja yang memiliki link' (Pelihat)."),
+      { statusCode: 403 }
+    );
+  }
+
+  const results = [];
+  const seen = new Set();
+  const entryRe = /id=["']entry-([a-zA-Z0-9_-]{10,})["']/g;
+  const matches = [];
+  let m;
+  while ((m = entryRe.exec(html)) !== null) {
+    matches.push({ id: m[1], index: m.index });
+  }
+
+  for (let i = 0; i < matches.length; i++) {
+    const start = matches[i].index;
+    const end = i + 1 < matches.length ? matches[i + 1].index : Math.min(html.length, start + 2200);
+    const slice = html.slice(start, end);
+
+    // Skip subfolders inside the directory
+    if (/\/folders\/|drive_folder/i.test(slice)) continue;
+
+    const titleMatch = slice.match(/<div[^>]*class=["'][^"']*flip-entry-title[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
+    if (!titleMatch) continue;
+
+    const rawName = titleMatch[1].replace(/<[^>]*>/g, '');
+    const name = decodeHtmlEntities(rawName).trim();
+    if (!name || !IMAGE_FILE_EXT_RE.test(name)) continue;
+
+    const fileId = matches[i].id;
+    if (!seen.has(fileId)) {
+      seen.add(fileId);
+      results.push({ id: fileId, name });
+    }
+  }
+
+  return results;
+}
+
+function parseDriveMainFolderHtmlFallback(html) {
+  const results = [];
+  const seen = new Set();
+  // Matches encoded entries inside SSR Drive payload: ["FILE_ID", ... "001.jpg"
+  const unescaped = html
+    .replace(/\\x22/g, '"')
+    .replace(/\\u0022/gi, '"')
+    .replace(/\\x27/g, "'")
+    .replace(/\\u0026/gi, '&')
+    .replace(/\\"/g, '"');
+  const pairRe = /"([a-zA-Z0-9_-]{20,60})"[^"\n]{0,180}"([^"\n<>\\]{1,160}\.(?:jpe?g|png|webp))"/gi;
+  let m;
+  while ((m = pairRe.exec(unescaped)) !== null) {
+    const id = m[1];
+    const name = m[2].trim();
+    if (!seen.has(id) && IMAGE_FILE_EXT_RE.test(name)) {
+      seen.add(id);
+      results.push({ id, name });
+    }
+  }
+  return results;
+}
+
+async function listViaGoogleDriveApi(folderId, apiKey) {
+  const files = [];
+  let pageToken = '';
+
+  for (let page = 0; page < 10; page++) {
+    const params = new URLSearchParams({
+      q: `'${folderId}' in parents and trashed = false`,
+      fields: 'nextPageToken,files(id,name,mimeType,imageMediaMetadata(width,height))',
+      pageSize: '1000',
+      includeItemsFromAllDrives: 'true',
+      supportsAllDrives: 'true',
+      key: apiKey,
+    });
+    if (pageToken) params.set('pageToken', pageToken);
+
+    const apiUrl = `https://www.googleapis.com/drive/v3/files?${params.toString()}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    let res;
+    try {
+      res = await fetch(apiUrl, { signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!res.ok) {
+      throw Object.assign(new Error(`Drive API status ${res.status}`), { statusCode: res.status });
+    }
+    const json = await res.json();
+    const batch = Array.isArray(json.files) ? json.files : [];
+    for (const item of batch) {
+      if (!item || !item.id || !item.name) continue;
+      if (item.mimeType === 'application/vnd.google-apps.folder') continue;
+      const isImg = (item.mimeType && item.mimeType.startsWith('image/')) || IMAGE_FILE_EXT_RE.test(item.name);
+      if (!isImg) continue;
+      const meta = item.imageMediaMetadata || {};
+      files.push({
+        id: item.id,
+        name: item.name,
+        width: Number(meta.width) || 0,
+        height: Number(meta.height) || 0,
+      });
+    }
+
+    if (!json.nextPageToken) break;
+    pageToken = json.nextPageToken;
+  }
+
+  return files;
+}
+
+export async function listGoogleDriveFolderImages(folderId) {
+  if (!folderId || !/^[a-zA-Z0-9_-]{10,120}$/.test(folderId)) {
+    throw Object.assign(new Error('ID folder Google Drive tidak valid.'), { statusCode: 400 });
+  }
+
+  const cached = driveFolderCache.get(folderId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  const inflight = driveFolderInflight.get(folderId);
+  if (inflight) {
+    return inflight;
+  }
+
+  const task = (async () => {
+    let rawFiles = [];
+    let sourceMode = 'public_html';
+    const apiKey = (process.env.GOOGLE_DRIVE_API_KEY || '').trim();
+
+    if (apiKey) {
+      try {
+        rawFiles = await listViaGoogleDriveApi(folderId, apiKey);
+        if (rawFiles.length > 0) {
+          sourceMode = 'api';
+        }
+      } catch (apiErr) {
+        console.warn('[drive-folder] API listing fallback to public HTML:', apiErr?.message || apiErr);
+      }
+    }
+
+    if (rawFiles.length === 0) {
+      const embedUrl = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
+      const { res } = await safeFetchFollowRedirects(embedUrl, { method: 'GET' });
+      if (res.status === 404) {
+        throw Object.assign(new Error('Folder Google Drive tidak ditemukan. Periksa kembali tautannya.'), { statusCode: 404 });
+      }
+      if (res.status === 401 || res.status === 403) {
+        throw Object.assign(
+          new Error("Folder Google Drive masih privat. Ubah akses berbagi folder menjadi 'Siapa saja yang memiliki link' (Pelihat)."),
+          { statusCode: 403 }
+        );
+      }
+      if (!res.ok) {
+        throw Object.assign(new Error(`Gagal membuka folder Google Drive (status ${res.status}).`), { statusCode: 502 });
+      }
+      const html = await res.text();
+      rawFiles = parseDriveEmbeddedFolderHtml(html);
+
+      if (rawFiles.length === 0) {
+        const mainUrl = `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}`;
+        const mainResp = await safeFetchFollowRedirects(mainUrl, { method: 'GET' });
+        if (mainResp.res.ok) {
+          const mainHtml = await mainResp.res.text();
+          if (mainHtml.toLowerCase().includes('servicelogin') || mainHtml.toLowerCase().includes('request access')) {
+            throw Object.assign(
+              new Error("Folder Google Drive masih privat. Ubah akses berbagi folder menjadi 'Siapa saja yang memiliki link' (Pelihat)."),
+              { statusCode: 403 }
+            );
+          }
+          rawFiles = parseDriveMainFolderHtmlFallback(mainHtml);
+        } else {
+          try {
+            await mainResp.res.body?.cancel();
+          } catch {}
+        }
+      }
+    }
+
+    if (!rawFiles.length) {
+      throw Object.assign(
+        new Error('Tidak ada file gambar (.jpg, .jpeg, .png, .webp) yang ditemukan di folder tersebut. Pastikan folder bersifat publik dan berisi gambar per halaman.'),
+        { statusCode: 400 }
+      );
+    }
+
+    const sorted = rawFiles
+      .slice()
+      .sort((a, b) => naturalPageCollator.compare(a.name, b.name))
+      .map((item, idx) => ({
+        page: idx + 1,
+        id: item.id,
+        name: item.name,
+        ...(item.width ? { width: item.width } : {}),
+        ...(item.height ? { height: item.height } : {}),
+      }));
+
+    const payload = {
+      folderId,
+      pageCount: sorted.length,
+      sourceMode,
+      firstFile: sorted[0]?.name || '',
+      lastFile: sorted[sorted.length - 1]?.name || '',
+      pages: sorted,
+    };
+
+    driveFolderCache.set(folderId, {
+      data: payload,
+      expiresAt: Date.now() + DRIVE_FOLDER_CACHE_TTL_MS,
+    });
+    return payload;
+  })();
+
+  driveFolderInflight.set(folderId, task);
+  try {
+    return await task;
+  } finally {
+    if (driveFolderInflight.get(folderId) === task) {
+      driveFolderInflight.delete(folderId);
+    }
   }
 }
 
@@ -670,6 +950,31 @@ export async function handlePdfVerify(req, res) {
     });
   }
 
+  const folderId = extractGoogleDriveFolderId(targetUrl);
+  if (folderId) {
+    try {
+      await assertSafePublicHttpsUrl(targetUrl);
+      const listing = await listGoogleDriveFolderImages(folderId);
+      return sendJson(res, 200, {
+        ok: true,
+        sourceType: 'gdrive-folder',
+        hostType: 'gdrive-folder',
+        supportsRange: true,
+        pageCount: listing.pageCount,
+        firstFile: listing.firstFile,
+        lastFile: listing.lastFile,
+        sourceMode: listing.sourceMode,
+        sizeBytes: null,
+        message: `Folder Google Drive valid: ${listing.pageCount} halaman gambar (${listing.firstFile} s.d. ${listing.lastFile}).`,
+      });
+    } catch (err) {
+      return sendJson(res, err.statusCode || 400, {
+        ok: false,
+        error: err.message || 'Gagal membaca isi folder Google Drive.',
+      });
+    }
+  }
+
   try {
     const { res: upstream } = await fetchPdfUpstream(targetUrl, {
       method: 'GET',
@@ -747,6 +1052,90 @@ export async function handlePdfVerify(req, res) {
     return sendJson(res, code, {
       ok: false,
       error: err.message || 'Gagal memverifikasi tautan PDF.',
+    });
+  }
+}
+
+export async function handleDriveFolder(req, res) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return sendJson(res, 405, { ok: false, error: 'Metode tidak diizinkan.' });
+  }
+
+  // Optional fallback image proxy when direct Google CDN is blocked by browser
+  const fileId = getQueryParam(req, 'fileId').trim();
+  if (fileId) {
+    if (!/^[a-zA-Z0-9_-]{10,120}$/.test(fileId)) {
+      return sendJson(res, 400, { ok: false, error: 'ID file gambar tidak valid.' });
+    }
+    try {
+      const targetFileUrl = `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`;
+      const { res: upstream } = await fetchPdfUpstream(targetFileUrl, { method: req.method });
+      if (!upstream.ok) {
+        try {
+          await upstream.body?.cancel();
+        } catch {}
+        return sendJson(res, upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502, {
+          ok: false,
+          error: 'Gambar halaman tidak dapat dimuat dari Google Drive.',
+        });
+      }
+
+      const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (!ct.startsWith('image/')) {
+        try {
+          await upstream.body?.cancel();
+        } catch {}
+        return sendJson(res, 400, { ok: false, error: 'Berkas yang diminta bukan gambar yang valid.' });
+      }
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', ct.split(';')[0]);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+      const len = upstream.headers.get('content-length');
+      if (len) res.setHeader('Content-Length', len);
+
+      if (req.method === 'HEAD' || !upstream.body) {
+        try {
+          await upstream.body?.cancel();
+        } catch {}
+        return res.end();
+      }
+
+      const nodeStream = Readable.fromWeb(upstream.body);
+      const cleanup = () => {
+        if (!res.writableEnded && !nodeStream.destroyed) nodeStream.destroy();
+      };
+      res.on('close', cleanup);
+      res.on('error', cleanup);
+      nodeStream.on('error', () => {
+        if (!res.writableEnded) res.end();
+      });
+      nodeStream.pipe(res);
+      return;
+    } catch (err) {
+      return sendJson(res, err.statusCode || 502, { ok: false, error: err.message || 'Gagal memuat gambar.' });
+    }
+  }
+
+  const rawUrl = getQueryParam(req, 'url').trim();
+  if (!rawUrl) {
+    return sendJson(res, 400, { ok: false, error: 'Parameter url folder wajib disertakan.' });
+  }
+
+  try {
+    await assertSafePublicHttpsUrl(rawUrl);
+    const folderId = extractGoogleDriveFolderId(rawUrl);
+    if (!folderId) {
+      return sendJson(res, 400, { ok: false, error: 'URL bukan tautan folder Google Drive yang valid.' });
+    }
+    const listing = await listGoogleDriveFolderImages(folderId);
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    return sendJson(res, 200, { ok: true, ...listing });
+  } catch (err) {
+    return sendJson(res, err.statusCode || 502, {
+      ok: false,
+      error: err.message || 'Gagal membaca daftar halaman dari folder Google Drive.',
     });
   }
 }

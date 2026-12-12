@@ -139,7 +139,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                   : (!safeFlipUrl.includes("/example/") ? "anyflip" : "empty"));
 
             let flipViewerHTML = "";
-            if (sourceType === "pdf") {
+            if (sourceType === "pdf" || sourceType === "gdrive-folder") {
               const safeTitle = `${school.school} ${e.year}`.replace(/"/g, "&quot;");
               const safeFileName = `${school.id || "zada"}-${e.year}`.replace(/[^a-zA-Z0-9_-]+/g, "-");
               const safeLitePdfUrl = (() => {

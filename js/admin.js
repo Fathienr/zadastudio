@@ -473,7 +473,11 @@ async function renderEditionsTable() {
       <td><span class="badge-count">${e.students}</span></td>
       <td>
         <a href="${e.flipbookUrl}" target="_blank" rel="noopener" class="flipbook-link">
-          ${/anyflip\.com/i.test(e.flipbookUrl || "") ? "📖 AnyFlip" : "📖 Flipbook PDF"} &rarr;
+          ${/anyflip\.com/i.test(e.flipbookUrl || "")
+            ? "📖 AnyFlip"
+            : (e.sourceType === "gdrive-folder" || /\/folders\//i.test(e.flipbookUrl || "")
+                ? "📖 Flipbook Galeri Drive"
+                : "📖 Flipbook PDF")} &rarr;
         </a>
         ${e.pdfPageCount ? `<div style="font-size:0.72rem;color:var(--color-muted);margin-top:2px;">${e.pdfPageCount} hal${e.pdfSizeBytes ? ` &middot; ${(e.pdfSizeBytes / (1024 * 1024)).toFixed(1)} MB` : ""}</div>` : ""}
       </td>
@@ -635,14 +639,14 @@ if (editionVerifyBtn) {
   editionVerifyBtn.addEventListener("click", async () => {
     const rawUrl = document.getElementById("e-flipbook").value.trim();
     if (!rawUrl) {
-      setVerifyStatus("error", "Masukkan tautan PDF Google Drive atau CDN terlebih dahulu.");
+      setVerifyStatus("error", "Masukkan tautan Folder Google Drive, PDF, atau AnyFlip terlebih dahulu.");
       document.getElementById("e-flipbook").focus();
       return;
     }
 
     editionVerifyBtn.disabled = true;
     editionVerifyBtn.textContent = "Memeriksa...";
-    setVerifyStatus("info", "Memeriksa akses PDF, dukungan range streaming, dan jumlah halaman...");
+    setVerifyStatus("info", "Memeriksa akses sumber flipbook dan menghitung jumlah halaman...");
 
     try {
       const user = auth.currentUser;
@@ -658,7 +662,7 @@ if (editionVerifyBtn) {
 
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || "Tautan PDF gagal diverifikasi.");
+        throw new Error(data.error || "Tautan flipbook gagal diverifikasi.");
       }
 
       document.getElementById("e-source-type").value = data.sourceType || "pdf";
@@ -667,6 +671,17 @@ if (editionVerifyBtn) {
       if (data.sourceType === "anyflip") {
         document.getElementById("e-pdf-pages").value = "";
         setVerifyStatus("info", data.message || "Tautan AnyFlip terdeteksi (mode kompatibilitas lama).");
+        return;
+      }
+
+      if (data.sourceType === "gdrive-folder") {
+        const folderPages = Number(data.pageCount) || 0;
+        document.getElementById("e-pdf-pages").value = folderPages ? String(folderPages) : "";
+        const rangeInfo = data.firstFile && data.lastFile ? ` · Urutan: ${data.firstFile} s.d. ${data.lastFile}` : "";
+        setVerifyStatus(
+          "ok",
+          `Siap dipublikasikan · Folder Google Drive · ${folderPages} halaman gambar${rangeInfo}`
+        );
         return;
       }
 
@@ -715,14 +730,14 @@ if (editionVerifyBtn) {
       const isLargeFile = data.sizeBytes && data.sizeBytes > 40 * 1024 * 1024;
       const hasLite = Boolean(document.getElementById("e-flipbook-lite")?.value.trim());
       const largeTip = isLargeFile && !hasLite
-        ? " · Tip: file >40 MB, Anda dapat menempelkan versi PDF terkompresi di kolom Hemat Kuota di bawah."
+        ? " · Tip: file >40 MB, Anda dapat menempelkan versi PDF terkompresi di kolom pendamping di bawah."
         : "";
       setVerifyStatus("ok", `Siap dipublikasikan · ${infoParts.join(" · ")}${largeTip}`);
     } catch (err) {
-      setVerifyStatus("error", err.message || "Gagal memverifikasi tautan PDF.");
+      setVerifyStatus("error", err.message || "Gagal memverifikasi tautan sumber flipbook.");
     } finally {
       editionVerifyBtn.disabled = false;
-      editionVerifyBtn.textContent = "Verifikasi PDF";
+      editionVerifyBtn.textContent = "Verifikasi";
     }
   });
 }
@@ -807,7 +822,10 @@ editionForm.addEventListener("submit", async (e) => {
   const finalThemes = parsedThemes.length ? parsedThemes : ["Tema Kustom"];
   const flipbookUrl = document.getElementById("e-flipbook").value.trim();
   const flipbookLiteUrl = document.getElementById("e-flipbook-lite").value.trim();
-  const detectedType = /anyflip\.com/i.test(flipbookUrl) ? "anyflip" : "pdf";
+  const isDriveFolder = /drive\.google\.com\/(?:drive\/(?:u\/\d+\/|mobile\/)?)?folders\/|drive\.google\.com\/(?:embeddedfolderview|folderview)\?/i.test(flipbookUrl);
+  const detectedType = /anyflip\.com/i.test(flipbookUrl)
+    ? "anyflip"
+    : (isDriveFolder ? "gdrive-folder" : "pdf");
   const sourceType = document.getElementById("e-source-type").value || detectedType;
   const pdfPageCount = Number(document.getElementById("e-pdf-pages").value) || 0;
   const pdfSizeBytes = Number(document.getElementById("e-pdf-size").value) || 0;

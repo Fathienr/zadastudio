@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { handlePdfProxy, handlePdfVerify } from './api/_pdf-shared.js';
+import { handlePdfProxy, handlePdfVerify, handleDriveFolder } from './api/_pdf-shared.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,6 +22,7 @@ app.get('/health', (req, res) => {
 
 app.all('/api/pdf-proxy', handlePdfProxy);
 app.post('/api/pdf-verify', handlePdfVerify);
+app.all('/api/drive-folder', handleDriveFolder);
 
 /* ==========================================================================
    Vendor Assets & Static Site Serving

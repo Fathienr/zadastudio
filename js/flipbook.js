@@ -98,6 +98,22 @@
     return pageFlipPromise;
   }
 
+  function isGoogleDriveFolderUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    try {
+      const parsed = new URL(url.trim());
+      const host = parsed.hostname.toLowerCase();
+      if (host !== 'drive.google.com' && host !== 'docs.google.com') return false;
+      if (/\/folders\/[a-zA-Z0-9_-]{10,}/.test(parsed.pathname)) return true;
+      if (/^\/(embeddedfolderview|folderview)\/?$/i.test(parsed.pathname)) {
+        return /^[a-zA-Z0-9_-]{10,}$/.test(parsed.searchParams.get('id') || '');
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
   function detectSourceType(url) {
     if (!url || typeof url !== 'string') return 'empty';
     const trimmed = url.trim();
@@ -107,6 +123,9 @@
       const host = parsed.hostname.toLowerCase();
       if (host === 'anyflip.com' || host.endsWith('.anyflip.com')) {
         return 'anyflip';
+      }
+      if (isGoogleDriveFolderUrl(trimmed)) {
+        return 'gdrive-folder';
       }
       return 'pdf';
     } catch {
@@ -143,11 +162,17 @@
       this.container = container;
       this.pdfUrl = options.pdfUrl;
       this.hdPdfUrl = options.pdfUrl;
-      this.litePdfUrl =
+      this.sourceType = detectSourceType(this.hdPdfUrl);
+      this.isFolderMode = this.sourceType === 'gdrive-folder';
+
+      const optionalPdfUrl =
         options.litePdfUrl && detectSourceType(options.litePdfUrl) === 'pdf'
           ? options.litePdfUrl
           : '';
-      this.hasDualSources = Boolean(this.litePdfUrl && this.litePdfUrl !== this.hdPdfUrl);
+
+      this.litePdfUrl = this.isFolderMode ? '' : optionalPdfUrl;
+      this.downloadPdfUrl = this.isFolderMode ? optionalPdfUrl : this.hdPdfUrl;
+      this.hasDualSources = Boolean(!this.isFolderMode && this.litePdfUrl && this.litePdfUrl !== this.hdPdfUrl);
       this.title = options.title || 'Buku Tahunan ZADA';
       this.fileName = options.fileName || 'ZADA-Yearbook';
       this.expectedPages = Number(options.expectedPages) || 0;
@@ -159,6 +184,7 @@
 
       this.pdfDoc = null;
       this.pdfLoadingTask = null;
+      this.folderPages = [];
       this.totalPages = 0;
       this.currentPage = 1; // 1-indexed
       this.zoomIdx = 0;
@@ -166,12 +192,16 @@
       this.pageAspect = 0.707; // default A4 portrait ratio (w/h), updated from page 1
       this.pageFlip = null;
       this.pageElements = [];
-      this.lruCache = new Map(); // pageNum -> { scale, canvas }
-      this.inFlightRenders = new Map(); // pageNum -> { task, scale }
+      this.lruCache = new Map(); // pageNum -> { pixelWidth, canvas?, img? }
+      this.inFlightRenders = new Map(); // pageNum -> { task, pixelWidth }
       this.destroyed = false;
 
       this._buildSkeletonUI();
       this._bindControls();
+    }
+
+    _isReady() {
+      return this.isFolderMode ? this.folderPages.length > 0 : Boolean(this.pdfDoc);
     }
 
     _getActivePdfUrl() {
@@ -179,6 +209,7 @@
     }
 
     _getActiveSizeBytes() {
+      if (this.isFolderMode) return 0;
       if (this.qualityMode === 'hemat' && this.litePdfUrl && this.expectedLiteSizeBytes) {
         return this.expectedLiteSizeBytes;
       }
@@ -188,7 +219,7 @@
     _formatMetaText() {
       const pageLabel = this.totalPages > 0
         ? `${this.totalPages} Halaman`
-        : (this.expectedPages ? `${this.expectedPages} Halaman` : 'Memuat dokumen');
+        : (this.expectedPages ? `${this.expectedPages} Halaman` : (this.isFolderMode ? 'Memuat galeri' : 'Memuat dokumen'));
       const activeSize = this._getActiveSizeBytes();
       const sizeLabel = activeSize ? ` · ${formatBytes(activeSize)}` : '';
       const modeLabel = this.qualityMode === 'hemat' ? 'Mode Hemat' : 'Mode HD';
@@ -202,10 +233,15 @@
     }
 
     _buildSkeletonUI() {
-      const downloadHref = buildProxyUrl(this.hdPdfUrl, {
-        download: true,
-        fileName: this.fileName,
-      });
+      const downloadBtnHtml = this.downloadPdfUrl
+        ? `<a class="zada-flip-tool-btn" href="${buildProxyUrl(this.downloadPdfUrl, {
+            download: true,
+            fileName: this.fileName,
+          })}" download="${escapeHtml(this.fileName)}.pdf" title="Unduh file PDF asli resolusi penuh">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Unduh PDF</span>
+              </a>`
+        : '';
 
       this.container.innerHTML = `
         <div class="zada-flip-shell" tabindex="0">
@@ -216,10 +252,7 @@
               <span class="zada-flip-meta" data-role="meta-info">${escapeHtml(this._formatMetaText())}</span>
             </div>
             <div class="zada-flip-topbar-actions">
-              <a class="zada-flip-tool-btn" href="${downloadHref}" download="${escapeHtml(this.fileName)}.pdf" title="Unduh file PDF asli resolusi penuh">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                <span>Unduh PDF</span>
-              </a>
+              ${downloadBtnHtml}
               <button type="button" class="zada-flip-tool-btn" data-action="fullscreen" title="Mode Layar Penuh">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
                 <span data-role="fs-label">Layar Penuh</span>
@@ -638,36 +671,145 @@
       return { doc, loadingTask };
     }
 
+    _loadImageCandidate(src, signal) {
+      return new Promise((resolve, reject) => {
+        if (signal && signal.aborted) {
+          return reject(Object.assign(new Error('Aborted'), { name: 'RenderingCancelledException' }));
+        }
+        const img = new Image();
+        img.decoding = 'async';
+        img.referrerPolicy = 'no-referrer';
+        img.draggable = false;
+
+        let settled = false;
+        const cleanup = () => {
+          img.onload = null;
+          img.onerror = null;
+          if (signal) signal.removeEventListener('abort', onAbort);
+        };
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          img.src = '';
+          reject(Object.assign(new Error('Aborted'), { name: 'RenderingCancelledException' }));
+        };
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+        img.onload = async () => {
+          if (settled) return;
+          try {
+            if (typeof img.decode === 'function') {
+              await img.decode();
+            }
+          } catch {}
+          if (settled || (signal && signal.aborted)) {
+            img.src = '';
+            return;
+          }
+          settled = true;
+          cleanup();
+          resolve(img);
+        };
+        img.onerror = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error(`Gagal memuat gambar: ${src}`));
+        };
+        img.src = src;
+      });
+    }
+
+    async _loadDrivePageImage(fileId, targetWidth, signal) {
+      const candidates = [
+        `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w${targetWidth}`,
+        `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w${targetWidth}`,
+        `/api/drive-folder?fileId=${encodeURIComponent(fileId)}`,
+      ];
+
+      let lastErr = null;
+      for (const src of candidates) {
+        if (signal && signal.aborted) {
+          throw Object.assign(new Error('Aborted'), { name: 'RenderingCancelledException' });
+        }
+        try {
+          return await this._loadImageCandidate(src, signal);
+        } catch (err) {
+          if (err && err.name === 'RenderingCancelledException') throw err;
+          lastErr = err;
+        }
+      }
+      throw lastErr || new Error('Gambar halaman gagal dimuat.');
+    }
+
+    async _initFolderMode() {
+      this.loadingTextEl.textContent = 'Membaca daftar halaman dari Google Drive…';
+      const [res] = await Promise.all([
+        fetch(`/api/drive-folder?url=${encodeURIComponent(this.hdPdfUrl)}`),
+        ensurePageFlipLoaded(),
+      ]);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok || !Array.isArray(data.pages) || !data.pages.length) {
+        throw new Error(data.error || 'Gagal membaca daftar gambar dari folder Google Drive.');
+      }
+      if (this.destroyed) return;
+
+      this.folderPages = data.pages;
+      this.totalPages = this.folderPages.length;
+      this.pageInputEl.max = String(this.totalPages);
+      this.pageTotalEl.textContent = `/ ${this.totalPages}`;
+      this._updateMetaDisplay();
+
+      const firstPage = this.folderPages[0];
+      if (firstPage.width > 0 && firstPage.height > 0) {
+        this.pageAspect = firstPage.width / firstPage.height;
+      } else if (firstPage.id) {
+        try {
+          const probeImg = await this._loadDrivePageImage(firstPage.id, 1200, null);
+          if (probeImg.naturalWidth > 0 && probeImg.naturalHeight > 0) {
+            this.pageAspect = probeImg.naturalWidth / probeImg.naturalHeight;
+          }
+        } catch {}
+      }
+    }
+
     async init() {
       if (this.destroyed) return;
       this.errorEl.style.display = 'none';
       this.loadingEl.style.display = 'flex';
-      this.loadingTextEl.textContent =
-        this.qualityMode === 'hd'
-          ? 'Menghubungkan ke dokumen PDF (HD)…'
-          : 'Menghubungkan ke dokumen PDF (Mode Hemat)…';
+      this.loadingTextEl.textContent = this.isFolderMode
+        ? 'Membuka galeri buku tahunan…'
+        : (this.qualityMode === 'hd'
+            ? 'Menghubungkan ke dokumen PDF (HD)…'
+            : 'Menghubungkan ke dokumen PDF (Mode Hemat)…');
 
       try {
-        const opened = await this._openPdfDocument(this._getActivePdfUrl());
-        if (this.destroyed) {
-          try {
-            await opened.loadingTask.destroy();
-          } catch {}
-          return;
-        }
-        this.pdfLoadingTask = opened.loadingTask;
-        this.pdfDoc = opened.doc;
+        if (this.isFolderMode) {
+          await this._initFolderMode();
+          if (this.destroyed) return;
+        } else {
+          const opened = await this._openPdfDocument(this._getActivePdfUrl());
+          if (this.destroyed) {
+            try {
+              await opened.loadingTask.destroy();
+            } catch {}
+            return;
+          }
+          this.pdfLoadingTask = opened.loadingTask;
+          this.pdfDoc = opened.doc;
 
-        this.totalPages = this.pdfDoc.numPages;
-        this.pageInputEl.max = String(this.totalPages);
-        this.pageTotalEl.textContent = `/ ${this.totalPages}`;
-        this._updateMetaDisplay();
+          this.totalPages = this.pdfDoc.numPages;
+          this.pageInputEl.max = String(this.totalPages);
+          this.pageTotalEl.textContent = `/ ${this.totalPages}`;
+          this._updateMetaDisplay();
 
-        // Detect real aspect ratio from cover page 1
-        const page1 = await this.pdfDoc.getPage(1);
-        const vp1 = page1.getViewport({ scale: 1 });
-        if (vp1.width > 0 && vp1.height > 0) {
-          this.pageAspect = vp1.width / vp1.height;
+          // Detect real aspect ratio from cover page 1
+          const page1 = await this.pdfDoc.getPage(1);
+          const vp1 = page1.getViewport({ scale: 1 });
+          if (vp1.width > 0 && vp1.height > 0) {
+            this.pageAspect = vp1.width / vp1.height;
+          }
         }
 
         this._initFlipStage();
@@ -684,7 +826,7 @@
         this.errorMsgEl.textContent =
           err && err.message
             ? err.message
-            : 'Dokumen PDF tidak dapat dimuat saat ini. Periksa tautan sumber.';
+            : 'Buku tahunan tidak dapat dimuat saat ini. Periksa tautan sumber.';
         this.errorEl.style.display = 'flex';
       }
     }
@@ -694,14 +836,14 @@
         (nextMode !== 'hemat' && nextMode !== 'hd') ||
         this.destroyed ||
         this.isSwitchingQuality ||
-        !this.pdfDoc ||
+        !this._isReady() ||
         nextMode === this.qualityMode
       ) {
         return;
       }
 
-      // Single-source edition: instant in-memory rescale & prefetch policy update
-      if (!this.hasDualSources) {
+      // Folder-of-images or single-PDF edition: instant rescale & prefetch policy update
+      if (this.isFolderMode || !this.hasDualSources) {
         this.qualityMode = nextMode;
         if (nextMode === 'hemat') {
           const spreadSet = new Set(this._getVisibleSpreadPages(this.currentPage));
@@ -946,7 +1088,7 @@
     }
 
     _recalibrateStage() {
-      if (!this.pdfDoc || !this.totalPages) return;
+      if (!this._isReady() || !this.totalPages) return;
       const savedPage = this.currentPage;
       this._initFlipStage();
       this.currentPage = savedPage;
@@ -966,7 +1108,7 @@
     }
 
     async _renderWindowAround(centerPage, forceHighRes = false) {
-      if (!this.pdfDoc || this.destroyed) return;
+      if (!this._isReady() || this.destroyed) return;
 
       const isHemat = this.qualityMode === 'hemat';
       const spread = this._getVisibleSpreadPages(centerPage);
@@ -1009,10 +1151,86 @@
       this._evictOutsideLimit(activeWindowSet);
     }
 
+    async _ensureFolderPageRendered(pageNum, pageEl, forceRescale) {
+      const meta = this.folderPages[pageNum - 1];
+      if (!meta || !meta.id) return;
+
+      const isHemat = this.qualityMode === 'hemat';
+      const zoom = ZOOM_LEVELS[this.zoomIdx];
+      const targetWidth = isHemat
+        ? (zoom > 1 ? 1800 : 1200)
+        : (zoom > 1 ? 2800 : 2000);
+
+      const cached = this.lruCache.get(pageNum);
+      if (cached && !forceRescale && cached.pixelWidth >= targetWidth) {
+        this.lruCache.delete(pageNum);
+        this.lruCache.set(pageNum, cached);
+        return;
+      }
+      if (cached && forceRescale && cached.pixelWidth >= targetWidth) {
+        this.lruCache.delete(pageNum);
+        this.lruCache.set(pageNum, cached);
+        return;
+      }
+
+      const inflight = this.inFlightRenders.get(pageNum);
+      if (inflight) {
+        if (inflight.pixelWidth >= targetWidth) return;
+        try {
+          inflight.task.cancel();
+        } catch {}
+        this.inFlightRenders.delete(pageNum);
+      }
+
+      const controller = new AbortController();
+      this.inFlightRenders.set(pageNum, {
+        task: { cancel: () => controller.abort() },
+        pixelWidth: targetWidth,
+      });
+
+      try {
+        const img = await this._loadDrivePageImage(meta.id, targetWidth, controller.signal);
+        this.inFlightRenders.delete(pageNum);
+        if (this.destroyed) return;
+
+        img.className = 'zada-flip-page-canvas zada-flip-page-img';
+        img.alt = `Halaman ${pageNum}`;
+
+        const oldMedia = pageEl.querySelector('canvas, img.zada-flip-page-img');
+        if (oldMedia) {
+          if (oldMedia.tagName === 'CANVAS') {
+            oldMedia.width = 0;
+            oldMedia.height = 0;
+          } else {
+            oldMedia.src = '';
+          }
+          oldMedia.remove();
+        }
+        const placeholder = pageEl.querySelector('.zada-flip-page-placeholder');
+        if (placeholder) placeholder.style.display = 'none';
+
+        pageEl.appendChild(img);
+
+        this.lruCache.delete(pageNum);
+        this.lruCache.set(pageNum, {
+          pixelWidth: targetWidth,
+          img,
+        });
+      } catch (err) {
+        this.inFlightRenders.delete(pageNum);
+        if (err && err.name === 'RenderingCancelledException') return;
+        console.warn(`[ZadaFlipbook] gagal muat halaman gambar ${pageNum}:`, err);
+      }
+    }
+
     async _ensurePageRendered(pageNum, forceRescale = false) {
-      if (this.destroyed || !this.pdfDoc) return;
+      if (this.destroyed || !this._isReady()) return;
       const pageEl = this.pageElements[pageNum - 1];
       if (!pageEl) return;
+
+      if (this.isFolderMode) {
+        return this._ensureFolderPageRendered(pageNum, pageEl, forceRescale);
+      }
 
       const isHemat = this.qualityMode === 'hemat';
       const nativeDpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1108,6 +1326,10 @@
           entry.canvas.width = 0;
           entry.canvas.height = 0;
           entry.canvas.remove();
+        }
+        if (entry && entry.img) {
+          entry.img.src = '';
+          entry.img.remove();
         }
         const pageEl = this.pageElements[pNum - 1];
         if (pageEl) {
@@ -1241,6 +1463,9 @@
         if (entry && entry.canvas) {
           entry.canvas.width = 0;
           entry.canvas.height = 0;
+        }
+        if (entry && entry.img) {
+          entry.img.src = '';
         }
       }
       this.lruCache.clear();
