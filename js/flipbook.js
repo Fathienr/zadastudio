@@ -6,7 +6,7 @@
 (function () {
   const MAX_CACHED_PAGES = 12;
   const ZOOM_LEVELS = [1, 1.4, 1.8];
-  const RANGE_CHUNK_SIZE = 65536;
+  const RANGE_CHUNK_SIZE = 131072; // 128 KB chunks match initial probe to avoid duplicate chunk-0 fetch
 
   const PDFJS_LOCAL_BASE = '/vendor/pdfjs';
   const PDFJS_CDN_BASES = [
@@ -429,10 +429,10 @@
       ]);
       const proxyUrl = buildProxyUrl(rawTargetUrl);
 
-      // Quick preflight probe: validates access AND gives exact total byte length + first 1KB
+      // Quick preflight probe: validates access, resolves upstream URL, AND preloads first 128KB chunk
       const probe = await fetch(proxyUrl, {
         method: 'GET',
-        headers: { Range: 'bytes=0-1023' },
+        headers: { Range: `bytes=0-${RANGE_CHUNK_SIZE - 1}` },
       });
       if (!probe.ok && probe.status !== 206) {
         let errMsg = `Gagal mengakses PDF (HTTP ${probe.status}).`;
@@ -483,13 +483,22 @@
       };
 
       if (supportsByteRange && initialData && initialData.byteLength > 0) {
-        const MAX_SUBRANGE_BYTES = 1048576; // 1 MB max per serverless/proxy HTTP call
-        const MAX_CONCURRENT_SUBRANGES = 3;
+        const MAX_SUBRANGE_BYTES = 2621440; // 2.5 MB max per serverless/proxy HTTP call (<4.5MB Vercel cap)
+        const MAX_CONCURRENT_SUBRANGES = 4;
+
         class ZadaRangeTransport extends pdfjsLib.PDFDataRangeTransport {
           constructor(length, firstChunk) {
             super(length, firstChunk, false);
             this._aborted = false;
             this._controllers = new Set();
+            this._headChunk = firstChunk;
+
+            // Speculatively prefetch the tail xref/trailer block while PDF.js boots its worker
+            this._tailBegin = Math.max(firstChunk.byteLength, length - RANGE_CHUNK_SIZE);
+            this._tailPromise =
+              length > firstChunk.byteLength
+                ? this._fetchSubRange(this._tailBegin, length)
+                : Promise.resolve(null);
           }
 
           async _fetchSubRange(offset, subEnd) {
@@ -533,16 +542,37 @@
           requestDataRange(begin, end) {
             if (this._aborted || begin >= end) return;
             const cappedEnd = Math.min(end, this.length);
-            const slices = [];
-            for (let offset = begin; offset < cappedEnd; offset += MAX_SUBRANGE_BYTES) {
-              slices.push({
-                offset,
-                subEnd: Math.min(offset + MAX_SUBRANGE_BYTES, cappedEnd),
+
+            // Instant in-memory hit for preloaded header bytes
+            if (begin >= 0 && cappedEnd <= this._headChunk.byteLength) {
+              const slice = this._headChunk.slice(begin, cappedEnd);
+              queueMicrotask(() => {
+                if (!this._aborted) this.onDataRange(begin, slice);
               });
+              return;
             }
 
-            (async () => {
-              // Fast path: single <=1MB range
+            const fetchRangeAndEmit = async () => {
+              // Reuse speculative tail prefetch if request falls inside tail window
+              if (this._tailPromise && begin >= this._tailBegin && cappedEnd <= this.length) {
+                const tailBuf = await this._tailPromise;
+                if (this._aborted) return;
+                if (tailBuf && tailBuf.byteLength >= cappedEnd - this._tailBegin) {
+                  const startInTail = begin - this._tailBegin;
+                  this.onDataRange(begin, tailBuf.slice(startInTail, startInTail + (cappedEnd - begin)));
+                  return;
+                }
+              }
+
+              const slices = [];
+              for (let offset = begin; offset < cappedEnd; offset += MAX_SUBRANGE_BYTES) {
+                slices.push({
+                  offset,
+                  subEnd: Math.min(offset + MAX_SUBRANGE_BYTES, cappedEnd),
+                });
+              }
+
+              // Fast path: single <=2.5MB range
               if (slices.length === 1) {
                 const chunk = await this._fetchSubRange(slices[0].offset, slices[0].subEnd);
                 if (!this._aborted && chunk) {
@@ -552,7 +582,7 @@
               }
 
               // PDF.js matches rangeReader by exact `begin` and closes it on the first onDataRange() call.
-              // Fetch bounded <=1MB subranges in parallel, then assemble into one contiguous buffer for `begin`.
+              // Fetch bounded <=2.5MB subranges in parallel, then assemble into one contiguous buffer for `begin`.
               const parts = new Array(slices.length);
               let cursor = 0;
               const workerCount = Math.min(MAX_CONCURRENT_SUBRANGES, slices.length);
@@ -581,7 +611,9 @@
               if (!this._aborted) {
                 this.onDataRange(begin, combined);
               }
-            })();
+            };
+
+            fetchRangeAndEmit();
           }
 
           abort() {

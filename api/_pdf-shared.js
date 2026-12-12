@@ -601,6 +601,7 @@ export async function handlePdfProxy(req, res) {
       res.setHeader('Cache-Control', 'no-store');
     } else {
       res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+      res.setHeader('Vary', 'Range');
     }
 
     if (req.method === 'HEAD' || !upstream.body) {
