@@ -165,14 +165,21 @@
         <h2 class="owner-section__title" id="sec-ops-title" style="margin-bottom: 0.85rem;">Jadwal &amp; Pipeline Calon Klien</h2>
         <div class="owner-split-grid">
 
-          <!-- Jadwal 14 Hari -->
+          <!-- Jadwal Bulanan -->
           <div class="owner-panel">
             <div class="owner-section__head">
               <div>
-                <h3 style="margin: 0; font-size: 0.96rem; font-weight: 600;">Jadwal 14 Hari ke Depan</h3>
+                <h3 style="margin: 0; font-size: 0.96rem; font-weight: 600;">Jadwal Bulanan</h3>
                 <span class="owner-section__sub" id="schedule-subtitle">Pemotretan &amp; acara kru</span>
               </div>
-              <button type="button" class="btn btn-outline btn-xs" id="btn-inline-add-event">+ Tambah Jadwal</button>
+              <div class="schedule-head-controls">
+                <div class="schedule-month-nav" role="group" aria-label="Navigasi bulan jadwal">
+                  <button type="button" class="btn btn-outline btn-xs" id="btn-schedule-prev-month" title="Bulan sebelumnya" aria-label="Bulan sebelumnya">&lsaquo;</button>
+                  <input type="month" id="schedule-month-picker" class="owner-month-input owner-month-input--sm" aria-label="Pilih bulan jadwal" />
+                  <button type="button" class="btn btn-outline btn-xs" id="btn-schedule-next-month" title="Bulan berikutnya" aria-label="Bulan berikutnya">&rsaquo;</button>
+                </div>
+                <button type="button" class="btn btn-outline btn-xs" id="btn-inline-add-event">+ Tambah Jadwal</button>
+              </div>
             </div>
             <div class="gcal-sync-bar" id="gcal-sync-bar"></div>
             <div class="schedule-list" id="schedule-list">

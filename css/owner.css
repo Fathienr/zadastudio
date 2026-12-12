@@ -93,6 +93,25 @@
   min-height: 36px;
 }
 
+.owner-month-input--sm {
+  min-height: 30px;
+  padding: 0.22rem 0.5rem;
+  font-size: 0.77rem;
+}
+
+.schedule-head-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.schedule-month-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+
 .owner-role-text {
   font-size: 0.8rem;
   color: var(--color-text-dim);

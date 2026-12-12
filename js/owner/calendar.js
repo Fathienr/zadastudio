@@ -291,27 +291,51 @@
     return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
   }
 
-  async function fetchUpcomingEvents(calendarId, calendarName, todayStr) {
+  function getMonthDayRange(monthKey) {
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const m = String(monthKey || "").match(/^(\d{4})-(\d{2})$/);
+    const now = new Date();
+    const year = m ? Number(m[1]) : now.getUTCFullYear();
+    const month = m ? Number(m[2]) : now.getUTCMonth() + 1;
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return {
+      startDay: `${year}-${pad2(month)}-01`,
+      endDay: `${year}-${pad2(month)}-${pad2(lastDay)}`,
+    };
+  }
+
+  async function fetchEventsRange(calendarId, calendarName, startDay, endDay) {
     if (!calendarId) return [];
-    const startDay = todayStr || new Date().toISOString().slice(0, 10);
-    const endDay = addDaysDateStr(startDay, 14);
     const timeMin = `${startDay}T00:00:00+07:00`;
     const timeMax = `${endDay}T23:59:59+07:00`;
 
-    const params = new URLSearchParams({
-      singleEvents: "true",
-      orderBy: "startTime",
-      timeZone: "Asia/Jakarta",
-      maxResults: "100",
-      timeMin,
-      timeMax,
-    });
+    const allItems = [];
+    let pageToken = "";
+    let safety = 0;
 
-    const url = `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events?${params.toString()}`;
-    const payload = await calendarApiFetch(url);
-    const items = Array.isArray(payload?.items) ? payload.items : [];
+    do {
+      const params = new URLSearchParams({
+        singleEvents: "true",
+        orderBy: "startTime",
+        timeZone: "Asia/Jakarta",
+        maxResults: "250",
+        timeMin,
+        timeMax,
+      });
+      if (pageToken) {
+        params.set("pageToken", pageToken);
+      }
 
-    return items
+      const url = `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events?${params.toString()}`;
+      const payload = await calendarApiFetch(url);
+      if (Array.isArray(payload?.items)) {
+        allItems.push(...payload.items);
+      }
+      pageToken = typeof payload?.nextPageToken === "string" ? payload.nextPageToken : "";
+      safety += 1;
+    } while (pageToken && safety < 10);
+
+    return allItems
       .filter((ev) => ev && ev.status !== "cancelled" && ev.start)
       .map((ev) => {
         const isAllDay = Boolean(ev.start.date && !ev.start.dateTime);
@@ -328,7 +352,7 @@
         }
 
         // For multi-day all-day Google Calendar events (end.date is exclusive), clamp display start
-        // inside todayStr..endDay if the event started earlier and is still ongoing today.
+        // inside startDay..endDay if the event started earlier and is still ongoing inside the range.
         let effectiveStart = rawStart;
         if (isAllDay && rawStart < startDay && rawEnd && rawEnd > startDay) {
           effectiveStart = startDay;
@@ -352,6 +376,17 @@
       });
   }
 
+  async function fetchUpcomingEvents(calendarId, calendarName, todayStr) {
+    const startDay = todayStr || new Date().toISOString().slice(0, 10);
+    const endDay = addDaysDateStr(startDay, 14);
+    return fetchEventsRange(calendarId, calendarName, startDay, endDay);
+  }
+
+  async function fetchMonthEvents(calendarId, calendarName, monthKey) {
+    const { startDay, endDay } = getMonthDayRange(monthKey);
+    return fetchEventsRange(calendarId, calendarName, startDay, endDay);
+  }
+
   root.ZadaOwnerCalendar = {
     SCOPES,
     initCalendarAuth,
@@ -363,5 +398,6 @@
     saveCalendarPreference,
     fetchCalendarList,
     fetchUpcomingEvents,
+    fetchMonthEvents,
   };
 })(typeof window !== "undefined" ? window : globalThis);

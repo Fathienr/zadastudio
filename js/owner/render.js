@@ -27,6 +27,7 @@
     raw: null,
     snapshot: null,
     activeMonth: M.toJakartaMonthKey(Date.now()),
+    scheduleMonth: M.toJakartaMonthKey(Date.now()),
     stageFilter: "all",
     serviceFilter: "all",
     ledgerTab: "unpaid",
@@ -41,6 +42,7 @@
       selectedCalendarName: savedCalPref.calendarName || "",
       events: [],
       error: "",
+      requestSeq: 0,
     },
   };
 
@@ -409,7 +411,7 @@
             <span class="status-tag status-tag--blue">Baca-Saja</span>
           </div>
           <div class="gcal-sync-bar__sub">
-            Akun: <strong>${esc(gcal.email || "Terhubung")}</strong> · ${gcal.events.length} acara 14 hari ke depan
+            Akun: <strong>${esc(gcal.email || "Terhubung")}</strong> · ${gcal.events.length} acara di ${esc(formatMonthLabel(state.scheduleMonth))}
           </div>
         </div>
         <div class="gcal-sync-bar__controls">
@@ -428,14 +430,20 @@
 
   function renderScheduleZone(snap) {
     const { events, total, conflictsCount } = snap.schedule;
+    const monthLabel = formatMonthLabel(state.scheduleMonth);
     const sub = document.getElementById("schedule-subtitle");
     if (sub) {
-      sub.textContent = `${total} jadwal dalam 14 hari${conflictsCount ? ` · ${conflictsCount} jadwal bentrok` : ""}`;
+      sub.textContent = `${monthLabel} · ${total} jadwal${conflictsCount ? ` · ${conflictsCount} jadwal bentrok` : ""}`;
+    }
+
+    const schedPicker = document.getElementById("schedule-month-picker");
+    if (schedPicker && schedPicker.value !== state.scheduleMonth) {
+      schedPicker.value = state.scheduleMonth;
     }
 
     const container = document.getElementById("schedule-list");
     if (!events.length) {
-      container.innerHTML = `<div class="owner-empty-box">Belum ada data jadwal pemotretan atau acara dalam 14 hari ke depan.</div>`;
+      container.innerHTML = `<div class="owner-empty-box">Belum ada data jadwal pemotretan atau acara di ${esc(monthLabel)}.</div>`;
       return;
     }
 
@@ -445,10 +453,14 @@
         const hasConflict = ev.conflicts.length > 0;
         const typeLabel = ev.type === "acara" ? "Acara" : "Pemotretan";
         const svcLabel = M.SERVICE_LABELS[ev.service] || ev.service;
-        const dayTag =
-          ev.daysUntil === 0
-            ? `<span class="status-tag status-tag--amber">Hari ini</span>`
-            : `<span class="status-tag status-tag--neutral">${ev.daysUntil} hr lagi</span>`;
+        let dayTag = "";
+        if (ev.daysUntil === 0) {
+          dayTag = `<span class="status-tag status-tag--amber">Hari ini</span>`;
+        } else if (ev.daysUntil > 0) {
+          dayTag = `<span class="status-tag status-tag--neutral">${ev.daysUntil} hr lagi</span>`;
+        } else {
+          dayTag = `<span class="status-tag status-tag--neutral">${Math.abs(ev.daysUntil)} hr lalu</span>`;
+        }
 
         const conflictBanner = formatConflictListHtml(ev.conflicts);
 
@@ -746,7 +758,7 @@
     const mergedEvents = [...(state.raw.events || []), ...(state.gcal.events || [])];
     state.snapshot = M.computeDashboardSnapshot(
       { ...state.raw, events: mergedEvents },
-      { monthKey: state.activeMonth }
+      { monthKey: state.activeMonth, scheduleMonth: state.scheduleMonth }
     );
 
     const ctxLine = document.getElementById("owner-context-line");
@@ -764,6 +776,8 @@
 
   async function syncGoogleCalendarEvents({ reloadCalendars = false } = {}) {
     if (!G || !G.hasAccessToken()) return;
+    const reqSeq = ++state.gcal.requestSeq;
+    const targetMonth = state.scheduleMonth;
     state.gcal.loading = true;
     state.gcal.error = "";
     renderGcalSyncBar();
@@ -771,6 +785,7 @@
     try {
       if (reloadCalendars || !state.gcal.calendars.length) {
         const calendars = await G.fetchCalendarList();
+        if (reqSeq !== state.gcal.requestSeq) return;
         state.gcal.calendars = calendars;
         const hasSaved = calendars.some((c) => c.id === state.gcal.selectedCalendarId);
         if (!hasSaved) {
@@ -785,18 +800,18 @@
       }
 
       if (state.gcal.selectedCalendarId) {
-        const todayStr = M.toJakartaDateStr(Date.now());
-        state.gcal.events = await G.fetchUpcomingEvents(
-          state.gcal.selectedCalendarId,
-          state.gcal.selectedCalendarName,
-          todayStr
-        );
+        const fetchedEvents = typeof G.fetchMonthEvents === "function"
+          ? await G.fetchMonthEvents(state.gcal.selectedCalendarId, state.gcal.selectedCalendarName, targetMonth)
+          : await G.fetchUpcomingEvents(state.gcal.selectedCalendarId, state.gcal.selectedCalendarName, M.toJakartaDateStr(Date.now()));
+        if (reqSeq !== state.gcal.requestSeq) return;
+        state.gcal.events = fetchedEvents;
       } else {
         state.gcal.events = [];
       }
       state.gcal.connected = true;
       state.gcal.needsReconnect = false;
     } catch (err) {
+      if (reqSeq !== state.gcal.requestSeq) return;
       if (err && (err.code === "TOKEN_EXPIRED" || err.code === "TOKEN_MISSING")) {
         state.gcal.connected = false;
         state.gcal.needsReconnect = true;
@@ -804,9 +819,11 @@
       }
       state.gcal.error = err?.message || "Gagal memuat jadwal dari Google Calendar.";
     } finally {
-      state.gcal.loading = false;
-      renderGcalSyncBar();
-      if (state.raw) renderAll();
+      if (reqSeq === state.gcal.requestSeq) {
+        state.gcal.loading = false;
+        renderGcalSyncBar();
+        if (state.raw) renderAll();
+      }
     }
   }
 
@@ -954,7 +971,12 @@
       ...(state.raw?.events || []).filter((e) => e && e.id !== editingId),
       ...(state.gcal.events || []),
     ];
-    const simulated = M.buildSchedule14Days([...existing, candidate], M.toJakartaDateStr(startAt));
+    const targetMonthKey = M.toJakartaMonthKey(startAt);
+    const simulated = M.buildScheduleForMonth(
+      [...existing, candidate],
+      targetMonthKey,
+      M.toJakartaDateStr(startAt)
+    );
     const draft = simulated.find((e) => e.id === candidate.id);
 
     if (draft && draft.conflicts.length) {
@@ -991,9 +1013,14 @@
       document.getElementById("evt-team").value = M.parseTeamMembers(existing.team).join(", ");
       document.getElementById("evt-notes").value = existing.notes || "";
     } else {
+      const currentMonth = M.toJakartaMonthKey(Date.now());
+      const defaultDate =
+        state.scheduleMonth && state.scheduleMonth !== currentMonth
+          ? `${state.scheduleMonth}-01`
+          : M.toJakartaDateStr(Date.now());
       document.getElementById("modal-event-title").textContent = "Tambah Jadwal Pemotretan / Acara";
       document.getElementById("evt-id").value = "";
-      document.getElementById("evt-date").value = M.toJakartaDateStr(Date.now());
+      document.getElementById("evt-date").value = defaultDate;
       document.getElementById("evt-time").value = "09:00";
       document.getElementById("evt-duration").value = 120;
     }
@@ -1102,6 +1129,38 @@
         }
       });
     }
+
+    function applyScheduleMonth(nextMonth) {
+      if (!nextMonth || !/^\d{4}-\d{2}$/.test(nextMonth) || nextMonth === state.scheduleMonth) return;
+      state.scheduleMonth = nextMonth;
+      const pickerEl = document.getElementById("schedule-month-picker");
+      if (pickerEl && pickerEl.value !== nextMonth) {
+        pickerEl.value = nextMonth;
+      }
+      if (G && G.hasAccessToken()) {
+        state.gcal.events = [];
+        renderAll();
+        syncGoogleCalendarEvents({ reloadCalendars: false });
+      } else {
+        renderAll();
+      }
+    }
+
+    const scheduleMonthPicker = document.getElementById("schedule-month-picker");
+    if (scheduleMonthPicker) {
+      scheduleMonthPicker.value = state.scheduleMonth;
+      scheduleMonthPicker.addEventListener("change", () => {
+        applyScheduleMonth(scheduleMonthPicker.value);
+      });
+    }
+
+    document.getElementById("btn-schedule-prev-month")?.addEventListener("click", () => {
+      applyScheduleMonth(M.getPrevMonthKey(state.scheduleMonth));
+    });
+
+    document.getElementById("btn-schedule-next-month")?.addEventListener("click", () => {
+      applyScheduleMonth(M.getNextMonthKey(state.scheduleMonth));
+    });
 
     // Quick-action & inline buttons
     document.getElementById("btn-open-project-modal")?.addEventListener("click", () => openProjectModal(null));
