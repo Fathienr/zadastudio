@@ -463,78 +463,106 @@
       return;
     }
 
-    container.innerHTML = events
-      .map((ev) => {
-        const isGcal = ev.source === "google-calendar";
-        const hasConflict = ev.conflicts.length > 0;
-        const typeLabel = ev.type === "acara" ? "Acara" : "Pemotretan";
-        const svcLabel = M.SERVICE_LABELS[ev.service] || ev.service;
+    const dayGroupsMap = new Map();
+    events.forEach((ev) => {
+      const key = ev.dateStr || "unknown";
+      if (!dayGroupsMap.has(key)) {
+        dayGroupsMap.set(key, []);
+      }
+      dayGroupsMap.get(key).push(ev);
+    });
+
+    container.innerHTML = Array.from(dayGroupsMap.entries())
+      .map(([dateStr, dayEvents]) => {
+        const firstEv = dayEvents[0];
+        const hasGroupConflict = dayEvents.some((ev) => ev.conflicts.some((c) => c.kind === "team"));
+
         let dayTag = "";
-        if (ev.daysUntil === 0) {
+        if (firstEv.daysUntil === 0) {
           dayTag = `<span class="status-tag status-tag--amber">Hari ini</span>`;
-        } else if (ev.daysUntil > 0) {
-          dayTag = `<span class="status-tag status-tag--neutral">${ev.daysUntil} hr lagi</span>`;
+        } else if (firstEv.daysUntil > 0) {
+          dayTag = `<span class="status-tag status-tag--neutral">${firstEv.daysUntil} hr lagi</span>`;
         } else {
-          dayTag = `<span class="status-tag status-tag--neutral">${Math.abs(ev.daysUntil)} hr lalu</span>`;
+          dayTag = `<span class="status-tag status-tag--neutral">${Math.abs(firstEv.daysUntil)} hr lalu</span>`;
         }
 
-        const conflictBanner = formatConflictListHtml(ev.conflicts);
+        const countTag = dayEvents.length > 1
+          ? `<span class="status-tag status-tag--neutral">${dayEvents.length} jadwal</span>`
+          : "";
 
-        if (isGcal) {
-          const openLink = ev.htmlLink
-            ? `<a href="${esc(ev.htmlLink)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-xs" style="text-decoration:none;">Buka di Calendar</a>`
-            : `<span class="status-tag status-tag--neutral">Baca-Saja</span>`;
+        const entriesHtml = dayEvents
+          .map((ev) => {
+            const isGcal = ev.source === "google-calendar";
+            const teamConflicts = ev.conflicts.filter((c) => c.kind === "team");
+            const hasTeamConflict = teamConflicts.length > 0;
+            const conflictBanner = formatConflictListHtml(teamConflicts);
+            const typeLabel = ev.type === "acara" ? "Acara" : "Pemotretan";
+            const svcLabel = M.SERVICE_LABELS[ev.service] || ev.service;
 
-          return `
-            <div class="schedule-item ${hasConflict ? "is-conflict" : ""}">
-              <div class="schedule-item__top">
-                <div>
-                  <div class="schedule-item__title">${esc(ev.title)}</div>
-                  <div class="schedule-item__meta">
-                    <span class="mono-num">${esc(formatDateID(ev.dateStr))} · ${esc(ev.timeStr)}${ev.timed ? " WIB" : ""}</span>
+            if (isGcal) {
+              const openLink = ev.htmlLink
+                ? `<a href="${esc(ev.htmlLink)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-xs" style="text-decoration:none;">Buka di Calendar</a>`
+                : `<span class="status-tag status-tag--neutral">Baca-Saja</span>`;
+
+              return `
+                <div class="schedule-day-entry">
+                  <div class="schedule-item__top">
+                    <div>
+                      <div class="schedule-item__title">${esc(ev.title)}</div>
+                      <div class="schedule-item__meta">
+                        <span class="mono-num">${esc(ev.timeStr)}${ev.timed ? " WIB" : ""}</span>
+                      </div>
+                      <div class="schedule-item__meta">
+                        Lokasi: ${esc(ev.location || "Belum diisi")}
+                      </div>
+                    </div>
+                    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:0.35rem;">
+                      <span class="status-tag status-tag--blue">Google Calendar</span>
+                      ${openLink}
+                    </div>
                   </div>
-                  <div class="schedule-item__meta">
-                    Lokasi: ${esc(ev.location || "Belum diisi")}
+                  ${conflictBanner}
+                </div>`;
+            }
+
+            return `
+              <div class="schedule-day-entry">
+                <div class="schedule-item__top">
+                  <div>
+                    <div class="schedule-item__title">${esc(ev.title)}</div>
+                    <div class="schedule-item__meta">
+                      <span class="mono-num">${esc(ev.timeStr)}${ev.timed ? " WIB" : ""}</span>
+                      · ${esc(typeLabel)} · ${esc(svcLabel)}
+                    </div>
+                    <div class="schedule-item__meta">
+                      Lokasi: ${esc(ev.location || "Belum diisi")} · Tim: ${esc(ev.team.length ? ev.team.join(", ") : "Belum ditentukan")}
+                    </div>
+                  </div>
+                  <div style="display:flex;flex-direction:column;align-items:flex-end;gap:0.35rem;">
+                    ${hasTeamConflict ? `<span class="status-tag status-tag--amber">Bentrok Tim</span>` : ""}
+                    <div style="display:flex;gap:0.3rem;">
+                      <button type="button" class="btn btn-outline btn-xs" data-edit-event="${esc(ev.id)}">Edit</button>
+                      <button type="button" class="btn btn-outline btn-xs" data-del-event="${esc(ev.id)}" title="Hapus Jadwal">&times;</button>
+                    </div>
                   </div>
                 </div>
-                <div style="display:flex;flex-direction:column;align-items:flex-end;gap:0.35rem;">
-                  <div style="display:flex;gap:0.3rem;flex-wrap:wrap;justify-content:flex-end;">
-                    <span class="status-tag status-tag--blue">Google Calendar</span>
-                    ${hasConflict ? `<span class="status-tag status-tag--amber">Bentrok Jam</span>` : dayTag}
-                  </div>
-                  ${openLink}
-                </div>
-              </div>
-              ${conflictBanner}
-            </div>`;
-        }
-
-        const hasTimeConflict = ev.conflicts.some((c) => c.kind === "time");
-        const hasTeamConflict = ev.conflicts.some((c) => c.kind !== "time");
-        const conflictBadgeLabel = hasTeamConflict ? "Bentrok Tim" : hasTimeConflict ? "Bentrok Jam" : "";
+                ${conflictBanner}
+              </div>`;
+          })
+          .join("");
 
         return `
-          <div class="schedule-item ${hasConflict ? "is-conflict" : ""}">
-            <div class="schedule-item__top">
-              <div>
-                <div class="schedule-item__title">${esc(ev.title)}</div>
-                <div class="schedule-item__meta">
-                  <span class="mono-num">${esc(formatDateID(ev.dateStr))} · ${esc(ev.timeStr)}${ev.timed ? " WIB" : ""}</span>
-                  · ${esc(typeLabel)} · ${esc(svcLabel)}
-                </div>
-                <div class="schedule-item__meta">
-                  Lokasi: ${esc(ev.location || "Belum diisi")} · Tim: ${esc(ev.team.length ? ev.team.join(", ") : "Belum ditentukan")}
-                </div>
-              </div>
-              <div style="display:flex;flex-direction:column;align-items:flex-end;gap:0.35rem;">
-                ${hasConflict ? `<span class="status-tag status-tag--amber">${esc(conflictBadgeLabel)}</span>` : dayTag}
-                <div style="display:flex;gap:0.3rem;">
-                  <button type="button" class="btn btn-outline btn-xs" data-edit-event="${esc(ev.id)}">Edit</button>
-                  <button type="button" class="btn btn-outline btn-xs" data-del-event="${esc(ev.id)}" title="Hapus Jadwal">&times;</button>
-                </div>
+          <div class="schedule-day-card ${hasGroupConflict ? "is-conflict" : ""}">
+            <div class="schedule-day-card__head">
+              <span class="schedule-day-card__date mono-num">${esc(formatDateID(dateStr))}</span>
+              <div class="schedule-day-card__badges">
+                ${countTag}
+                ${dayTag}
               </div>
             </div>
-            ${conflictBanner}
+            <div class="schedule-day-entries">
+              ${entriesHtml}
+            </div>
           </div>`;
       })
       .join("");
@@ -968,9 +996,8 @@
     const durationVal = Number(document.getElementById("evt-duration").value) || 120;
     const teamRaw = document.getElementById("evt-team").value;
     const teamList = M.parseTeamMembers(teamRaw);
-    const hasGcalEvents = (state.gcal.events || []).length > 0;
 
-    if (!dateVal || (!teamList.length && !hasGcalEvents)) {
+    if (!dateVal || !teamList.length) {
       previewEl.style.display = "none";
       previewEl.innerHTML = "";
       return;

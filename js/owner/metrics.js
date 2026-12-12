@@ -395,28 +395,7 @@
               otherTitle: a.title,
               otherTimeStr: a.timeStr,
             });
-            continue;
           }
-        }
-
-        // Time-overlap check involving Google Calendar events
-        if ((a.source === "google-calendar" || b.source === "google-calendar") && timeOverlap) {
-          a.conflicts.push({
-            kind: "time",
-            members: [],
-            otherEventId: b.id,
-            otherTitle: b.title,
-            otherTimeStr: b.timeStr,
-            otherSource: b.source,
-          });
-          b.conflicts.push({
-            kind: "time",
-            members: [],
-            otherEventId: a.id,
-            otherTitle: a.title,
-            otherTimeStr: a.timeStr,
-            otherSource: a.source,
-          });
         }
       }
     }
