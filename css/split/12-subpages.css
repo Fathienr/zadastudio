@@ -450,7 +450,7 @@
 
     .zada-flip-book {
       position: relative;
-      border-radius: 16px;
+      border-radius: 0;
       transform-style: preserve-3d;
       transition: transform 0.42s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.35s ease;
       box-shadow: 0 26px 64px rgba(0, 0, 0, 0.72);
@@ -469,7 +469,7 @@
 
     /* Layered 3D paper-stack edges & hardcover rim on open 2-page spread */
     .zada-flip-book.is-spread {
-      border-radius: 16px;
+      border-radius: 0;
       box-shadow:
         -3px 0 0 #e2e8f0,
         -4px 0 0 #94a3b8,
@@ -487,24 +487,11 @@
       background: transparent;
       overflow: hidden;
       position: relative;
-      border-radius: 16px;
+      border-radius: 0;
     }
 
-    .zada-flip-page.--left {
-      border-radius: 16px 0 0 16px;
-    }
-
-    .zada-flip-page.--right {
-      border-radius: 0 16px 16px 0;
-    }
-
-    .zada-flip-page[data-page="1"].--right {
-      border-radius: 6px 16px 16px 6px;
-      box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72);
-    }
-
+    .zada-flip-page[data-page="1"].--right,
     .zada-flip-book.is-cover-back .zada-flip-page.--left {
-      border-radius: 16px 6px 6px 16px;
       box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72);
     }
 
@@ -516,7 +503,6 @@
       inset: 0;
       z-index: 4;
       pointer-events: none;
-      border-radius: inherit;
     }
 
     .zada-flip-page.--left::after {
@@ -564,7 +550,6 @@
       height: 100%;
       display: block;
       object-fit: fill;
-      border-radius: inherit;
     }
 
     .zada-flip-page-placeholder {
@@ -665,10 +650,57 @@
     }
 
     .zada-flip-nav-group,
-    .zada-flip-zoom-group {
+    .zada-flip-zoom-group,
+    .zada-flip-tools-right {
       display: flex;
       align-items: center;
       gap: 0.5rem;
+    }
+
+    .zada-flip-tools-right {
+      gap: 0.65rem;
+      flex-wrap: wrap;
+    }
+
+    .zada-flip-quality-group {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: #0a0e1a;
+      gap: 3px;
+    }
+
+    .zada-flip-quality-btn {
+      min-height: 34px;
+      padding: 0.3rem 0.72rem;
+      border-radius: 7px;
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      font-family: var(--font-body);
+      font-size: 0.8rem;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+      transition: background-color 0.18s ease, color 0.18s ease;
+    }
+
+    .zada-flip-quality-btn:hover:not(:disabled):not(.is-active) {
+      color: #f1f5f9;
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .zada-flip-quality-btn.is-active {
+      background: #2563eb;
+      color: #ffffff;
+    }
+
+    .zada-flip-quality-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
     }
 
     .zada-flip-ctrl-btn {
@@ -798,10 +830,15 @@
         padding: 0.65rem 0.75rem;
       }
 
+      .zada-flip-tools-right {
+        justify-content: center;
+      }
+
       .zada-flip-ctrl-btn,
       .zada-flip-icon-btn,
       .zada-flip-zoom-readout,
-      .zada-flip-tool-btn {
+      .zada-flip-tool-btn,
+      .zada-flip-quality-btn {
         min-height: 44px;
       }
 

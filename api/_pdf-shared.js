@@ -570,7 +570,7 @@ export async function handlePdfProxy(req, res) {
       res.setHeader('Content-Disposition', `attachment; filename="${safeName}.pdf"`);
       res.setHeader('Cache-Control', 'no-store');
     } else {
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
     }
 
     if (req.method === 'HEAD' || !upstream.body) {

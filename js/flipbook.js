@@ -142,10 +142,20 @@
     constructor(container, options) {
       this.container = container;
       this.pdfUrl = options.pdfUrl;
+      this.hdPdfUrl = options.pdfUrl;
+      this.litePdfUrl =
+        options.litePdfUrl && detectSourceType(options.litePdfUrl) === 'pdf'
+          ? options.litePdfUrl
+          : '';
+      this.hasDualSources = Boolean(this.litePdfUrl && this.litePdfUrl !== this.hdPdfUrl);
       this.title = options.title || 'Buku Tahunan ZADA';
       this.fileName = options.fileName || 'ZADA-Yearbook';
       this.expectedPages = Number(options.expectedPages) || 0;
       this.expectedSizeBytes = Number(options.expectedSizeBytes) || 0;
+      this.expectedLiteSizeBytes = Number(options.expectedLiteSizeBytes) || 0;
+
+      this.qualityMode = 'hemat'; // Default: Hemat Kuota on open
+      this.isSwitchingQuality = false;
 
       this.pdfDoc = null;
       this.totalPages = 0;
@@ -163,8 +173,35 @@
       this._bindControls();
     }
 
+    _getActivePdfUrl() {
+      return this.qualityMode === 'hemat' && this.litePdfUrl ? this.litePdfUrl : this.hdPdfUrl;
+    }
+
+    _getActiveSizeBytes() {
+      if (this.qualityMode === 'hemat' && this.litePdfUrl && this.expectedLiteSizeBytes) {
+        return this.expectedLiteSizeBytes;
+      }
+      return this.expectedSizeBytes;
+    }
+
+    _formatMetaText() {
+      const pageLabel = this.totalPages > 0
+        ? `${this.totalPages} Halaman`
+        : (this.expectedPages ? `${this.expectedPages} Halaman` : 'Memuat dokumen');
+      const activeSize = this._getActiveSizeBytes();
+      const sizeLabel = activeSize ? ` · ${formatBytes(activeSize)}` : '';
+      const modeLabel = this.qualityMode === 'hemat' ? 'Mode Hemat' : 'Mode HD';
+      return `${pageLabel}${sizeLabel} · ${modeLabel}`;
+    }
+
+    _updateMetaDisplay() {
+      if (this.metaEl) {
+        this.metaEl.textContent = this._formatMetaText();
+      }
+    }
+
     _buildSkeletonUI() {
-      const downloadHref = buildProxyUrl(this.pdfUrl, {
+      const downloadHref = buildProxyUrl(this.hdPdfUrl, {
         download: true,
         fileName: this.fileName,
       });
@@ -175,12 +212,10 @@
             <div class="zada-flip-topbar-left">
               <span class="zada-flip-brand">ZADA Flipbook</span>
               <span class="zada-flip-sep" aria-hidden="true">&middot;</span>
-              <span class="zada-flip-meta" data-role="meta-info">${
-                this.expectedPages ? `${this.expectedPages} Halaman` : 'Memuat dokumen'
-              }${this.expectedSizeBytes ? ` &middot; ${formatBytes(this.expectedSizeBytes)}` : ''}</span>
+              <span class="zada-flip-meta" data-role="meta-info">${escapeHtml(this._formatMetaText())}</span>
             </div>
             <div class="zada-flip-topbar-actions">
-              <a class="zada-flip-tool-btn" href="${downloadHref}" download="${escapeHtml(this.fileName)}.pdf" title="Unduh file PDF asli">
+              <a class="zada-flip-tool-btn" href="${downloadHref}" download="${escapeHtml(this.fileName)}.pdf" title="Unduh file PDF asli resolusi penuh">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span>Unduh PDF</span>
               </a>
@@ -194,7 +229,7 @@
           <div class="zada-flip-viewport" data-role="viewport">
             <div class="zada-flip-loading" data-role="loading">
               <div class="zada-flip-spinner"></div>
-              <p data-role="loading-text">Membuka buku tahunan&hellip;</p>
+              <p data-role="loading-text">Membuka buku tahunan (Mode Hemat)&hellip;</p>
             </div>
 
             <div class="zada-flip-error" data-role="error" style="display:none;">
@@ -202,7 +237,7 @@
               <p class="zada-flip-error-msg" data-role="error-msg"></p>
               <div class="zada-flip-error-actions">
                 <button type="button" class="btn btn-primary btn-sm" data-action="retry">Coba Lagi</button>
-                <a class="btn btn-outline btn-sm" href="${escapeHtml(this.pdfUrl)}" target="_blank" rel="noopener">Buka Tautan Sumber</a>
+                <a class="btn btn-outline btn-sm" href="${escapeHtml(this.hdPdfUrl)}" target="_blank" rel="noopener">Buka Tautan Sumber</a>
               </div>
             </div>
 
@@ -233,10 +268,17 @@
               </button>
             </div>
 
-            <div class="zada-flip-zoom-group">
-              <button type="button" class="zada-flip-icon-btn" data-action="zoom-out" disabled aria-label="Perkecil">&minus;</button>
-              <button type="button" class="zada-flip-zoom-readout" data-action="zoom-cycle" title="Klik untuk ubah perbesaran">100%</button>
-              <button type="button" class="zada-flip-icon-btn" data-action="zoom-in" disabled aria-label="Perbesar">+</button>
+            <div class="zada-flip-tools-right">
+              <div class="zada-flip-quality-group" role="group" aria-label="Pilih kualitas resolusi flipbook">
+                <button type="button" class="zada-flip-quality-btn is-active" data-action="quality-hemat" aria-pressed="true" disabled title="Mode Hemat Kuota — muat halaman aktif saja">Hemat</button>
+                <button type="button" class="zada-flip-quality-btn" data-action="quality-hd" aria-pressed="false" disabled title="Mode HD — ketajaman penuh dan pramuatan halaman">HD</button>
+              </div>
+
+              <div class="zada-flip-zoom-group">
+                <button type="button" class="zada-flip-icon-btn" data-action="zoom-out" disabled aria-label="Perkecil">&minus;</button>
+                <button type="button" class="zada-flip-zoom-readout" data-action="zoom-cycle" title="Klik untuk ubah perbesaran">100%</button>
+                <button type="button" class="zada-flip-icon-btn" data-action="zoom-in" disabled aria-label="Perbesar">+</button>
+              </div>
             </div>
           </div>
         </div>
@@ -256,6 +298,8 @@
       this.nextBtn = this.container.querySelector('[data-action="next"]');
       this.pageInputEl = this.container.querySelector('[data-role="page-input"]');
       this.pageTotalEl = this.container.querySelector('[data-role="page-total"]');
+      this.qualityHematBtn = this.container.querySelector('[data-action="quality-hemat"]');
+      this.qualityHdBtn = this.container.querySelector('[data-action="quality-hd"]');
       this.zoomOutBtn = this.container.querySelector('[data-action="zoom-out"]');
       this.zoomReadoutBtn = this.container.querySelector('[data-action="zoom-cycle"]');
       this.zoomInBtn = this.container.querySelector('[data-action="zoom-in"]');
@@ -282,6 +326,13 @@
           this.goToPage(target);
         }
       });
+
+      if (this.qualityHematBtn) {
+        this.qualityHematBtn.addEventListener('click', () => this.setQualityMode('hemat'));
+      }
+      if (this.qualityHdBtn) {
+        this.qualityHdBtn.addEventListener('click', () => this.setQualityMode('hd'));
+      }
 
       this.zoomOutBtn.addEventListener('click', () => this.setZoomIndex(this.zoomIdx - 1));
       this.zoomInBtn.addEventListener('click', () => this.setZoomIndex(this.zoomIdx + 1));
@@ -370,66 +421,71 @@
       this._resizeObserver.observe(this.viewportEl);
     }
 
+    async _openPdfDocument(rawTargetUrl) {
+      const [{ lib: pdfjsLib, assetBase }] = await Promise.all([
+        loadPdfJs(),
+        ensurePageFlipLoaded(),
+      ]);
+      const proxyUrl = buildProxyUrl(rawTargetUrl);
+
+      // Quick preflight check to surface clear proxy errors (e.g. private Drive link)
+      const probe = await fetch(proxyUrl, {
+        method: 'GET',
+        headers: { Range: 'bytes=0-1023' },
+      });
+      if (!probe.ok && probe.status !== 206) {
+        let errMsg = `Gagal mengakses PDF (HTTP ${probe.status}).`;
+        try {
+          const j = await probe.json();
+          if (j && j.error) errMsg = j.error;
+        } catch {}
+        throw new Error(errMsg);
+      }
+      const probeCt = (probe.headers.get('content-type') || '').toLowerCase();
+      if (probeCt.includes('text/html')) {
+        try {
+          await probe.body?.cancel();
+        } catch {}
+        throw new Error('Endpoint /api/pdf-proxy tidak aktif atau tautan mengembalikan halaman HTML.');
+      }
+      try {
+        await probe.body?.cancel();
+      } catch {}
+
+      this.loadingTextEl.textContent =
+        this.qualityMode === 'hd' ? 'Memuat indeks halaman (HD)…' : 'Memuat indeks halaman (Hemat)…';
+
+      const loadingTask = pdfjsLib.getDocument({
+        url: proxyUrl,
+        rangeChunkSize: RANGE_CHUNK_SIZE,
+        disableAutoFetch: true,
+        disableStream: false,
+        cMapUrl: `${assetBase}/cmaps/`,
+        cMapPacked: true,
+        standardFontDataUrl: `${assetBase}/standard_fonts/`,
+        wasmUrl: `${assetBase}/wasm/`,
+      });
+
+      return loadingTask.promise;
+    }
+
     async init() {
       if (this.destroyed) return;
       this.errorEl.style.display = 'none';
       this.loadingEl.style.display = 'flex';
-      this.loadingTextEl.textContent = 'Menghubungkan ke dokumen PDF…';
+      this.loadingTextEl.textContent =
+        this.qualityMode === 'hd'
+          ? 'Menghubungkan ke dokumen PDF (HD)…'
+          : 'Menghubungkan ke dokumen PDF (Mode Hemat)…';
 
       try {
-        const [{ lib: pdfjsLib, assetBase }] = await Promise.all([
-          loadPdfJs(),
-          ensurePageFlipLoaded(),
-        ]);
-        const proxyUrl = buildProxyUrl(this.pdfUrl);
-
-        // Quick preflight check to surface clear proxy errors (e.g. private Drive link)
-        const probe = await fetch(proxyUrl, {
-          method: 'GET',
-          headers: { Range: 'bytes=0-1023' },
-        });
-        if (!probe.ok && probe.status !== 206) {
-          let errMsg = `Gagal mengakses PDF (HTTP ${probe.status}).`;
-          try {
-            const j = await probe.json();
-            if (j && j.error) errMsg = j.error;
-          } catch {}
-          throw new Error(errMsg);
-        }
-        const probeCt = (probe.headers.get('content-type') || '').toLowerCase();
-        if (probeCt.includes('text/html')) {
-          try {
-            await probe.body?.cancel();
-          } catch {}
-          throw new Error('Endpoint /api/pdf-proxy tidak aktif atau tautan mengembalikan halaman HTML.');
-        }
-        try {
-          await probe.body?.cancel();
-        } catch {}
-
-        this.loadingTextEl.textContent = 'Memuat indeks halaman…';
-        const loadingTask = pdfjsLib.getDocument({
-          url: proxyUrl,
-          rangeChunkSize: RANGE_CHUNK_SIZE,
-          disableAutoFetch: true,
-          disableStream: false,
-          cMapUrl: `${assetBase}/cmaps/`,
-          cMapPacked: true,
-          standardFontDataUrl: `${assetBase}/standard_fonts/`,
-          wasmUrl: `${assetBase}/wasm/`,
-        });
-
-        this.pdfDoc = await loadingTask.promise;
+        this.pdfDoc = await this._openPdfDocument(this._getActivePdfUrl());
         if (this.destroyed) return;
 
         this.totalPages = this.pdfDoc.numPages;
         this.pageInputEl.max = String(this.totalPages);
         this.pageTotalEl.textContent = `/ ${this.totalPages}`;
-
-        const sizeNote = this.expectedSizeBytes
-          ? ` · ${formatBytes(this.expectedSizeBytes)}`
-          : '';
-        this.metaEl.textContent = `${this.totalPages} Halaman${sizeNote}`;
+        this._updateMetaDisplay();
 
         // Detect real aspect ratio from cover page 1
         const page1 = await this.pdfDoc.getPage(1);
@@ -444,7 +500,7 @@
         this._updateControlStates();
 
         // Render initial visible spread immediately
-        await this._renderWindowAround(1);
+        await this._renderWindowAround(this.currentPage);
       } catch (err) {
         console.error('[ZadaFlipbook] init error:', err);
         this.loadingEl.style.display = 'none';
@@ -454,6 +510,104 @@
             ? err.message
             : 'Dokumen PDF tidak dapat dimuat saat ini. Periksa tautan sumber.';
         this.errorEl.style.display = 'flex';
+      }
+    }
+
+    async setQualityMode(nextMode) {
+      if (
+        (nextMode !== 'hemat' && nextMode !== 'hd') ||
+        this.destroyed ||
+        this.isSwitchingQuality ||
+        !this.pdfDoc ||
+        nextMode === this.qualityMode
+      ) {
+        return;
+      }
+
+      // Single-source edition: instant in-memory rescale & prefetch policy update
+      if (!this.hasDualSources) {
+        this.qualityMode = nextMode;
+        if (nextMode === 'hemat') {
+          const spreadSet = new Set(this._getVisibleSpreadPages(this.currentPage));
+          for (const [pNum, entry] of this.inFlightRenders.entries()) {
+            if (!spreadSet.has(pNum)) {
+              try {
+                entry.task.cancel();
+              } catch {}
+              this.inFlightRenders.delete(pNum);
+            }
+          }
+        }
+        this._updateMetaDisplay();
+        this._updateControlStates();
+        await this._renderWindowAround(this.currentPage, true);
+        return;
+      }
+
+      // Dual-source edition: seamlessly swap Lite <-> HD PDF at the exact current page
+      const prevMode = this.qualityMode;
+      const prevDoc = this.pdfDoc;
+      const savedPage = this.currentPage;
+
+      this.isSwitchingQuality = true;
+      this.qualityMode = nextMode;
+      this._updateControlStates();
+
+      for (const entry of this.inFlightRenders.values()) {
+        try {
+          entry.task.cancel();
+        } catch {}
+      }
+      this.inFlightRenders.clear();
+
+      this.zoomFrameEl.style.display = 'none';
+      this.loadingEl.style.display = 'flex';
+      this.loadingTextEl.textContent =
+        nextMode === 'hd' ? 'Beralih ke versi HD…' : 'Beralih ke versi Hemat Kuota…';
+
+      try {
+        const nextDoc = await this._openPdfDocument(this._getActivePdfUrl());
+        if (this.destroyed) {
+          try {
+            await nextDoc.destroy();
+          } catch {}
+          return;
+        }
+
+        this.pdfDoc = nextDoc;
+        if (prevDoc) {
+          try {
+            await prevDoc.destroy();
+          } catch {}
+        }
+
+        this.totalPages = this.pdfDoc.numPages;
+        this.currentPage = Math.min(Math.max(1, savedPage), this.totalPages);
+        this.pageInputEl.max = String(this.totalPages);
+        this.pageTotalEl.textContent = `/ ${this.totalPages}`;
+
+        const page1 = await this.pdfDoc.getPage(1);
+        const vp1 = page1.getViewport({ scale: 1 });
+        if (vp1.width > 0 && vp1.height > 0) {
+          this.pageAspect = vp1.width / vp1.height;
+        }
+
+        this._initFlipStage();
+        this.loadingEl.style.display = 'none';
+        this.zoomFrameEl.style.display = 'flex';
+        this._updateMetaDisplay();
+        this._updateControlStates();
+        await this._renderWindowAround(this.currentPage, true);
+      } catch (err) {
+        console.warn('[ZadaFlipbook] gagal mengganti resolusi:', err);
+        this.qualityMode = prevMode;
+        this.loadingEl.style.display = 'none';
+        this.zoomFrameEl.style.display = 'flex';
+        this._updateMetaDisplay();
+        await this._renderWindowAround(this.currentPage);
+      } finally {
+        this.isSwitchingQuality = false;
+        this._updateControlStates();
       }
     }
 
@@ -637,21 +791,25 @@
     async _renderWindowAround(centerPage, forceHighRes = false) {
       if (!this.pdfDoc || this.destroyed) return;
 
+      const isHemat = this.qualityMode === 'hemat';
       const spread = this._getVisibleSpreadPages(centerPage);
       const priorityQueue = [...spread];
 
-      for (let offset = 1; offset <= 2; offset++) {
-        if (centerPage + offset <= this.totalPages && !priorityQueue.includes(centerPage + offset)) {
-          priorityQueue.push(centerPage + offset);
-        }
-        if (centerPage - offset >= 1 && !priorityQueue.includes(centerPage - offset)) {
-          priorityQueue.push(centerPage - offset);
+      // Only prefetch ±2 unseen neighbor pages in HD mode; Hemat mode fetches visible spread only
+      if (!isHemat) {
+        for (let offset = 1; offset <= 2; offset++) {
+          if (centerPage + offset <= this.totalPages && !priorityQueue.includes(centerPage + offset)) {
+            priorityQueue.push(centerPage + offset);
+          }
+          if (centerPage - offset >= 1 && !priorityQueue.includes(centerPage - offset)) {
+            priorityQueue.push(centerPage - offset);
+          }
         }
       }
 
       const activeWindowSet = new Set(priorityQueue);
 
-      // Cancel stale background renders far outside the active window
+      // Cancel stale background renders outside the active window
       for (const [pNum, entry] of this.inFlightRenders.entries()) {
         if (!activeWindowSet.has(pNum)) {
           try {
@@ -661,13 +819,15 @@
         }
       }
 
-      // Render visible spread pages first, then neighbors
+      // Render visible spread pages first, then neighbors (HD mode only)
       for (const pNum of spread) {
         await this._ensurePageRendered(pNum, forceHighRes);
       }
-      for (const pNum of priorityQueue) {
-        if (!spread.includes(pNum) && !this.destroyed) {
-          this._ensurePageRendered(pNum, false);
+      if (!isHemat) {
+        for (const pNum of priorityQueue) {
+          if (!spread.includes(pNum) && !this.destroyed) {
+            this._ensurePageRendered(pNum, false);
+          }
         }
       }
 
@@ -679,8 +839,10 @@
       const pageEl = this.pageElements[pageNum - 1];
       if (!pageEl) return;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const isHemat = this.qualityMode === 'hemat';
+      const nativeDpr = Math.min(window.devicePixelRatio || 1, 2);
       const zoom = ZOOM_LEVELS[this.zoomIdx];
+      const dpr = isHemat ? (zoom > 1 ? Math.min(nativeDpr, 1.5) : 1) : nativeDpr;
       const targetWidthCss = pageEl.clientWidth || this._computePageDimensions().pageW;
 
       const cached = this.lruCache.get(pageNum);
@@ -860,12 +1022,33 @@
 
     _updateControlStates() {
       const hasPages = this.totalPages > 0;
-      this.prevBtn.disabled = !hasPages || this.currentPage <= 1;
-      this.nextBtn.disabled = !hasPages || this.currentPage >= this.totalPages;
+      const busy = !hasPages || this.isSwitchingQuality;
+      this.prevBtn.disabled = busy || this.currentPage <= 1;
+      this.nextBtn.disabled = busy || this.currentPage >= this.totalPages;
+      this.pageInputEl.disabled = busy;
       this.pageInputEl.value = String(this.currentPage);
-      this.zoomOutBtn.disabled = !hasPages || this.zoomIdx <= 0;
-      this.zoomInBtn.disabled = !hasPages || this.zoomIdx >= ZOOM_LEVELS.length - 1;
+      this.zoomOutBtn.disabled = busy || this.zoomIdx <= 0;
+      this.zoomInBtn.disabled = busy || this.zoomIdx >= ZOOM_LEVELS.length - 1;
       this.zoomReadoutBtn.textContent = `${Math.round(ZOOM_LEVELS[this.zoomIdx] * 100)}%`;
+
+      if (this.qualityHematBtn && this.qualityHdBtn) {
+        const isHemat = this.qualityMode === 'hemat';
+        this.qualityHematBtn.disabled = busy;
+        this.qualityHdBtn.disabled = busy;
+        this.qualityHematBtn.classList.toggle('is-active', isHemat);
+        this.qualityHdBtn.classList.toggle('is-active', !isHemat);
+        this.qualityHematBtn.setAttribute('aria-pressed', isHemat ? 'true' : 'false');
+        this.qualityHdBtn.setAttribute('aria-pressed', !isHemat ? 'true' : 'false');
+
+        const liteNote = this.expectedLiteSizeBytes ? ` (${formatBytes(this.expectedLiteSizeBytes)})` : '';
+        const hdNote = this.expectedSizeBytes ? ` (${formatBytes(this.expectedSizeBytes)})` : '';
+        this.qualityHematBtn.title = this.hasDualSources
+          ? `Mode Hemat Kuota${liteNote} — muat halaman aktif tanpa pramuatan berlebih`
+          : 'Mode Hemat Kuota — muat halaman aktif saja tanpa pramuatan berlebih';
+        this.qualityHdBtn.title = this.hasDualSources
+          ? `Mode HD${hdNote} — ketajaman penuh & pramuatan halaman sekitar`
+          : 'Mode HD — ketajaman penuh (2x HiDPI) & pramuatan halaman sekitar';
+      }
     }
 
     destroy() {

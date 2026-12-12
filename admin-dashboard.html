@@ -286,7 +286,7 @@
           </div>
         </div>
         <div class="field full">
-          <label for="e-flipbook">Sumber Flipbook (PDF Google Drive / CDN atau AnyFlip) <span style="color:#f87171;">*</span></label>
+          <label for="e-flipbook">Sumber Flipbook Utama / HD (PDF Google Drive / CDN atau AnyFlip) <span style="color:#f87171;">*</span></label>
           <div style="display:flex; gap:0.55rem; flex-wrap:wrap; align-items:stretch;">
             <input type="url" id="e-flipbook" placeholder="https://drive.google.com/file/d/... atau https://cdn.zada.id/yearbook.pdf" required style="flex:1; min-width:220px;" />
             <button type="button" class="btn btn-outline btn-sm" id="btn-verify-flipbook" style="white-space:nowrap; flex-shrink:0;">Verifikasi PDF</button>
@@ -296,6 +296,16 @@
           <input type="hidden" id="e-pdf-size" />
           <p class="field-hint">Tempelkan link PDF Google Drive (akses publik &ldquo;Siapa saja yang memiliki link&rdquo;) atau link CDN langsung. Tautan AnyFlip lama tetap didukung otomatis.</p>
           <div id="e-flipbook-verify-status" style="display:none; margin-top:0.5rem; padding:0.55rem 0.8rem; border-radius:8px; font-size:0.82rem; line-height:1.45;"></div>
+        </div>
+        <div class="field full">
+          <label for="e-flipbook-lite">Tautan PDF Hemat Kuota (Opsional — Versi Kompresi)</label>
+          <div style="display:flex; gap:0.55rem; flex-wrap:wrap; align-items:stretch;">
+            <input type="url" id="e-flipbook-lite" placeholder="Opsional: link PDF versi terkompresi (mis. 10–25 MB) untuk pembukaan cepat" style="flex:1; min-width:220px;" />
+            <button type="button" class="btn btn-outline btn-sm" id="btn-verify-flipbook-lite" style="white-space:nowrap; flex-shrink:0;">Verifikasi Hemat</button>
+          </div>
+          <input type="hidden" id="e-pdf-lite-size" />
+          <p class="field-hint">Jika diisi, pengunjung otomatis membuka versi Hemat terlebih dahulu dan dapat beralih ke versi HD kapan saja di kontrol bawah flipbook.</p>
+          <div id="e-flipbook-lite-verify-status" style="display:none; margin-top:0.5rem; padding:0.55rem 0.8rem; border-radius:8px; font-size:0.82rem; line-height:1.45;"></div>
         </div>
         <div class="field full">
           <label for="e-summary">Ringkasan Konsep &amp; Tema Edisi</label>

@@ -551,9 +551,33 @@ function setVerifyStatus(kind, text) {
   editionVerifyStatus.textContent = text;
 }
 
+const editionLiteVerifyBtn = document.getElementById("btn-verify-flipbook-lite");
+const editionLiteVerifyStatus = document.getElementById("e-flipbook-lite-verify-status");
+
+function setLiteVerifyStatus(kind, text) {
+  if (!editionLiteVerifyStatus) return;
+  if (!text) {
+    editionLiteVerifyStatus.style.display = "none";
+    editionLiteVerifyStatus.textContent = "";
+    return;
+  }
+  const palette = {
+    info: { bg: "rgba(37, 99, 235, 0.14)", border: "rgba(59, 130, 246, 0.35)", color: "#93c5fd" },
+    ok: { bg: "rgba(16, 185, 129, 0.14)", border: "rgba(16, 185, 129, 0.35)", color: "#34d399" },
+    error: { bg: "rgba(239, 68, 68, 0.14)", border: "rgba(239, 68, 68, 0.35)", color: "#f87171" },
+  }[kind] || { bg: "rgba(37, 99, 235, 0.14)", border: "rgba(59, 130, 246, 0.35)", color: "#93c5fd" };
+
+  editionLiteVerifyStatus.style.display = "block";
+  editionLiteVerifyStatus.style.background = palette.bg;
+  editionLiteVerifyStatus.style.border = `1px solid ${palette.border}`;
+  editionLiteVerifyStatus.style.color = palette.color;
+  editionLiteVerifyStatus.textContent = text;
+}
+
 function openEditionForm(edition) {
   editionForm.reset();
   setVerifyStatus(null, "");
+  setLiteVerifyStatus(null, "");
   if (edition) {
     editionFormTitle.textContent = `Edit Edisi ${edition.year}`;
     document.getElementById("e-id").value = edition.id;
@@ -564,9 +588,11 @@ function openEditionForm(edition) {
     document.getElementById("e-themes").value = ths.join(", ");
     document.getElementById("e-students").value = edition.students;
     document.getElementById("e-flipbook").value = edition.flipbookUrl;
+    document.getElementById("e-flipbook-lite").value = edition.flipbookLiteUrl || "";
     document.getElementById("e-source-type").value = edition.sourceType || "";
     document.getElementById("e-pdf-pages").value = edition.pdfPageCount || "";
     document.getElementById("e-pdf-size").value = edition.pdfSizeBytes || "";
+    document.getElementById("e-pdf-lite-size").value = edition.pdfLiteSizeBytes || "";
     document.getElementById("e-summary").value = edition.summary || "";
     if (edition.pdfPageCount || edition.pdfSizeBytes) {
       const parts = [
@@ -575,13 +601,21 @@ function openEditionForm(edition) {
       ].filter(Boolean);
       setVerifyStatus("info", `Metadata tersimpan: ${parts.join(" · ")}`);
     }
+    if (edition.flipbookLiteUrl && edition.pdfLiteSizeBytes) {
+      setLiteVerifyStatus(
+        "info",
+        `Versi Hemat tersimpan: ${(edition.pdfLiteSizeBytes / (1024 * 1024)).toFixed(1)} MB`
+      );
+    }
   } else {
     editionFormTitle.textContent = "Tambah Edisi";
     document.getElementById("e-id").value = "";
     document.getElementById("e-themes").value = "";
+    document.getElementById("e-flipbook-lite").value = "";
     document.getElementById("e-source-type").value = "";
     document.getElementById("e-pdf-pages").value = "";
     document.getElementById("e-pdf-size").value = "";
+    document.getElementById("e-pdf-lite-size").value = "";
     document.getElementById("e-summary").value = "";
   }
   editionFormOverlay.classList.add("open");
@@ -677,12 +711,66 @@ if (editionVerifyBtn) {
         data.supportsRange ? "Range streaming aktif" : "Streaming standar",
       ].filter(Boolean);
 
-      setVerifyStatus("ok", `Siap dipublikasikan · ${infoParts.join(" · ")}`);
+      const isLargeFile = data.sizeBytes && data.sizeBytes > 40 * 1024 * 1024;
+      const hasLite = Boolean(document.getElementById("e-flipbook-lite")?.value.trim());
+      const largeTip = isLargeFile && !hasLite
+        ? " · Tip: file >40 MB, Anda dapat menempelkan versi PDF terkompresi di kolom Hemat Kuota di bawah."
+        : "";
+      setVerifyStatus("ok", `Siap dipublikasikan · ${infoParts.join(" · ")}${largeTip}`);
     } catch (err) {
       setVerifyStatus("error", err.message || "Gagal memverifikasi tautan PDF.");
     } finally {
       editionVerifyBtn.disabled = false;
       editionVerifyBtn.textContent = "Verifikasi PDF";
+    }
+  });
+}
+
+if (editionLiteVerifyBtn) {
+  editionLiteVerifyBtn.addEventListener("click", async () => {
+    const rawLiteUrl = document.getElementById("e-flipbook-lite").value.trim();
+    if (!rawLiteUrl) {
+      setLiteVerifyStatus("error", "Masukkan tautan PDF Hemat Kuota terlebih dahulu.");
+      document.getElementById("e-flipbook-lite").focus();
+      return;
+    }
+
+    editionLiteVerifyBtn.disabled = true;
+    editionLiteVerifyBtn.textContent = "Memeriksa...";
+    setLiteVerifyStatus("info", "Memeriksa akses & ukuran PDF versi Hemat Kuota...");
+
+    try {
+      const user = auth.currentUser;
+      const idToken = user ? await user.getIdToken() : "";
+      const res = await fetch("/api/pdf-verify", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
+        body: JSON.stringify({ url: rawLiteUrl }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "Tautan PDF Hemat gagal diverifikasi.");
+      }
+      if (data.sourceType === "anyflip") {
+        throw new Error("Tautan PDF Hemat Kuota wajib berupa file PDF langsung (Google Drive atau CDN), bukan AnyFlip.");
+      }
+
+      document.getElementById("e-pdf-lite-size").value = data.sizeBytes ? String(data.sizeBytes) : "";
+      const parts = [
+        data.hostType === "gdrive" ? "PDF Google Drive" : "PDF CDN",
+        data.sizeBytes ? `${(data.sizeBytes / (1024 * 1024)).toFixed(1)} MB` : null,
+        data.supportsRange ? "Range streaming aktif" : "Streaming standar",
+      ].filter(Boolean);
+      setLiteVerifyStatus("ok", `Versi Hemat siap · ${parts.join(" · ")}`);
+    } catch (err) {
+      setLiteVerifyStatus("error", err.message || "Gagal memverifikasi PDF Hemat Kuota.");
+    } finally {
+      editionLiteVerifyBtn.disabled = false;
+      editionLiteVerifyBtn.textContent = "Verifikasi Hemat";
     }
   });
 }
@@ -717,10 +805,14 @@ editionForm.addEventListener("submit", async (e) => {
 
   const finalThemes = parsedThemes.length ? parsedThemes : ["Tema Kustom"];
   const flipbookUrl = document.getElementById("e-flipbook").value.trim();
+  const flipbookLiteUrl = document.getElementById("e-flipbook-lite").value.trim();
   const detectedType = /anyflip\.com/i.test(flipbookUrl) ? "anyflip" : "pdf";
   const sourceType = document.getElementById("e-source-type").value || detectedType;
   const pdfPageCount = Number(document.getElementById("e-pdf-pages").value) || 0;
   const pdfSizeBytes = Number(document.getElementById("e-pdf-size").value) || 0;
+  const pdfLiteSizeBytes = flipbookLiteUrl
+    ? (Number(document.getElementById("e-pdf-lite-size").value) || 0)
+    : 0;
 
   const patch = {
     year,
@@ -728,9 +820,11 @@ editionForm.addEventListener("submit", async (e) => {
     category: finalThemes[0] || "Reguler", // backward compatibility for legacy queries
     students: Number(document.getElementById("e-students").value),
     flipbookUrl,
+    flipbookLiteUrl,
     sourceType,
     ...(pdfPageCount ? { pdfPageCount } : {}),
     ...(pdfSizeBytes ? { pdfSizeBytes } : {}),
+    pdfLiteSizeBytes,
     summary: document.getElementById("e-summary").value.trim(),
   };
 

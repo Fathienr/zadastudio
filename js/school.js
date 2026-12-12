@@ -142,16 +142,30 @@ document.addEventListener("DOMContentLoaded", async () => {
             if (sourceType === "pdf") {
               const safeTitle = `${school.school} ${e.year}`.replace(/"/g, "&quot;");
               const safeFileName = `${school.id || "zada"}-${e.year}`.replace(/[^a-zA-Z0-9_-]+/g, "-");
+              const safeLitePdfUrl = (() => {
+                try {
+                  const u = new URL(String(e.flipbookLiteUrl || "").trim());
+                  const validProto = u.protocol === "https:" || u.protocol === "http:";
+                  if (!validProto) return "";
+                  return window.ZadaFlipbook && window.ZadaFlipbook.detectSourceType(u.toString()) === "pdf"
+                    ? u.toString()
+                    : "";
+                } catch {
+                  return "";
+                }
+              })();
               flipViewerHTML = `
                 <div class="flip-frame flip-frame--zada">
                   <div
                     class="zada-flipbook-mount"
                     data-mount-index="${idx}"
                     data-pdf-url="${safeFlipUrl.replace(/"/g, "&quot;")}"
+                    data-lite-pdf-url="${safeLitePdfUrl.replace(/"/g, "&quot;")}"
                     data-edition-title="${safeTitle}"
                     data-file-name="${safeFileName}"
                     data-expected-pages="${Number(e.pdfPageCount) || 0}"
                     data-expected-size="${Number(e.pdfSizeBytes) || 0}"
+                    data-expected-lite-size="${Number(e.pdfLiteSizeBytes) || 0}"
                   ></div>
                 </div>
               `;
@@ -270,10 +284,12 @@ document.addEventListener("DOMContentLoaded", async () => {
       el.dataset.mounted = "1";
       window.ZadaFlipbook.mount(el, {
         pdfUrl: el.dataset.pdfUrl,
+        litePdfUrl: el.dataset.litePdfUrl || "",
         title: el.dataset.editionTitle,
         fileName: el.dataset.fileName,
         expectedPages: Number(el.dataset.expectedPages) || 0,
         expectedSizeBytes: Number(el.dataset.expectedSize) || 0,
+        expectedLiteSizeBytes: Number(el.dataset.expectedLiteSize) || 0,
       });
     };
 
