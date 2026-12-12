@@ -33,6 +33,8 @@
     ledgerTab: "unpaid",
     confirmAction: null,
     gcal: {
+      serverAuto: false,
+      serverMode: "none",
       connected: false,
       needsReconnect: false,
       loading: false,
@@ -403,15 +405,29 @@
           .join("")
       : `<option value="">Tidak ada kalender ditemukan</option>`;
 
+    const statusBadge = gcal.serverAuto
+      ? `<span class="status-tag status-tag--green">Otomatis · Baca-Saja</span>`
+      : `<span class="status-tag status-tag--blue">Baca-Saja</span>`;
+
+    const accountMeta = gcal.serverAuto
+      ? (gcal.calendars.length
+          ? `Tersambung otomatis ke kalender studio · ${gcal.events.length} acara di ${esc(formatMonthLabel(state.scheduleMonth))}`
+          : "Mode otomatis aktif, tetapi belum ada kalender yang dibagikan atau diisi di GOOGLE_CALENDAR_IDS.")
+      : `Akun: <strong>${esc(gcal.email || "Terhubung")}</strong> · ${gcal.events.length} acara di ${esc(formatMonthLabel(state.scheduleMonth))}`;
+
+    const disconnectBtn = gcal.serverAuto
+      ? ""
+      : `<button type="button" class="btn btn-outline btn-xs" id="btn-gcal-disconnect" ${gcal.loading ? "disabled" : ""}>Putuskan</button>`;
+
     bar.innerHTML = `
       <div class="gcal-sync-bar__row">
         <div class="gcal-sync-bar__info">
           <div class="gcal-sync-bar__title">
             <span>Google Calendar</span>
-            <span class="status-tag status-tag--blue">Baca-Saja</span>
+            ${statusBadge}
           </div>
           <div class="gcal-sync-bar__sub">
-            Akun: <strong>${esc(gcal.email || "Terhubung")}</strong> · ${gcal.events.length} acara di ${esc(formatMonthLabel(state.scheduleMonth))}
+            ${accountMeta}
           </div>
         </div>
         <div class="gcal-sync-bar__controls">
@@ -421,7 +437,7 @@
           <button type="button" class="btn btn-outline btn-xs" id="btn-gcal-sync" ${gcal.loading || !gcal.selectedCalendarId ? "disabled" : ""}>
             ${gcal.loading ? "Sinkron..." : "Sinkronkan"}
           </button>
-          <button type="button" class="btn btn-outline btn-xs" id="btn-gcal-disconnect" ${gcal.loading ? "disabled" : ""}>Putuskan</button>
+          ${disconnectBtn}
         </div>
       </div>
       ${errorHtml}
@@ -775,7 +791,8 @@
   }
 
   async function syncGoogleCalendarEvents({ reloadCalendars = false } = {}) {
-    if (!G || !G.hasAccessToken()) return;
+    const isConnected = G && (typeof G.hasActiveConnection === "function" ? G.hasActiveConnection() : G.hasAccessToken());
+    if (!isConnected) return;
     const reqSeq = ++state.gcal.requestSeq;
     const targetMonth = state.scheduleMonth;
     state.gcal.loading = true;
@@ -849,7 +866,7 @@
   }
 
   async function handleDisconnectGoogleCalendar() {
-    if (!G) return;
+    if (!G || state.gcal.serverAuto) return;
     state.gcal.loading = true;
     renderGcalSyncBar();
     await G.disconnectGoogleCalendar();
@@ -875,7 +892,8 @@
       state.raw = data;
       renderContextBanner(errors);
       renderAll();
-      if (G && G.hasAccessToken()) {
+      const isConnected = G && (typeof G.hasActiveConnection === "function" ? G.hasActiveConnection() : G.hasAccessToken());
+      if (isConnected) {
         await syncGoogleCalendarEvents({ reloadCalendars: false });
       }
     } catch (err) {
@@ -1137,7 +1155,8 @@
       if (pickerEl && pickerEl.value !== nextMonth) {
         pickerEl.value = nextMonth;
       }
-      if (G && G.hasAccessToken()) {
+      const isConnected = G && (typeof G.hasActiveConnection === "function" ? G.hasActiveConnection() : G.hasAccessToken());
+      if (isConnected) {
         state.gcal.events = [];
         renderAll();
         syncGoogleCalendarEvents({ reloadCalendars: false });
@@ -1563,17 +1582,46 @@
         if (roleEl) {
           roleEl.innerHTML = `Peran: <strong>${esc(authInfo.role)}</strong>`;
         }
-        if (G && typeof G.initCalendarAuth === "function") {
-          G.initCalendarAuth((gcalStatus) => {
-            state.gcal.connected = Boolean(gcalStatus.connected);
-            state.gcal.needsReconnect = Boolean(gcalStatus.needsReconnect);
-            state.gcal.email = gcalStatus.email || "";
-            if (!state.gcal.connected) {
-              state.gcal.events = [];
+        if (G) {
+          (async () => {
+            if (typeof G.checkServerCalendarConfig === "function") {
+              const serverCfg = await G.checkServerCalendarConfig();
+              if (serverCfg && serverCfg.configured) {
+                state.gcal.serverAuto = true;
+                state.gcal.serverMode = serverCfg.mode || "service-account";
+                state.gcal.connected = true;
+                state.gcal.needsReconnect = false;
+                state.gcal.calendars = serverCfg.calendars || [];
+                const hasSaved = state.gcal.calendars.some((c) => c.id === state.gcal.selectedCalendarId);
+                if (!hasSaved) {
+                  const primary = state.gcal.calendars.find((c) => c.primary) || state.gcal.calendars[0] || null;
+                  state.gcal.selectedCalendarId = primary ? primary.id : "";
+                  state.gcal.selectedCalendarName = primary ? primary.summary : "";
+                  G.saveCalendarPreference(state.gcal.selectedCalendarId, state.gcal.selectedCalendarName);
+                } else {
+                  const chosen = state.gcal.calendars.find((c) => c.id === state.gcal.selectedCalendarId);
+                  state.gcal.selectedCalendarName = chosen ? chosen.summary : state.gcal.selectedCalendarName;
+                }
+                renderGcalSyncBar();
+                await syncGoogleCalendarEvents({ reloadCalendars: false });
+                return;
+              }
             }
-            renderGcalSyncBar();
-            if (state.raw) renderAll();
-          });
+
+            if (typeof G.initCalendarAuth === "function") {
+              G.initCalendarAuth((gcalStatus) => {
+                state.gcal.serverAuto = false;
+                state.gcal.connected = Boolean(gcalStatus.connected);
+                state.gcal.needsReconnect = Boolean(gcalStatus.needsReconnect);
+                state.gcal.email = gcalStatus.email || "";
+                if (!state.gcal.connected) {
+                  state.gcal.events = [];
+                }
+                renderGcalSyncBar();
+                if (state.raw) renderAll();
+              });
+            }
+          })();
         }
         refreshData();
       },

@@ -160,6 +160,18 @@
     return `${y}-${pad2(mo)}`;
   }
 
+  function getNextMonthKey(monthKey) {
+    const m = String(monthKey || "").match(/^(\d{4})-(\d{2})$/);
+    if (!m) return null;
+    let y = Number(m[1]);
+    let mo = Number(m[2]) + 1;
+    if (mo > 12) {
+      mo = 1;
+      y += 1;
+    }
+    return `${y}-${pad2(mo)}`;
+  }
+
   function normalizeService(raw) {
     const s = String(raw || "").trim().toLowerCase();
     if (!s) return "studio";
@@ -305,16 +317,15 @@
     return result;
   }
 
-  function buildSchedule14Days(events = [], todayStr) {
-    const endWindowStr = addDaysToDateStr(todayStr, 14);
-    const upcoming = [];
+  function mapAndDetectScheduleConflicts(events = [], todayStr, includePredicate) {
+    const items = [];
 
     events.forEach((ev) => {
       if (!ev || !ev.startAt) return;
       const startMs = parseToMs(ev.startAt);
       if (startMs === null) return;
       const dateStr = toJakartaDateStr(startMs);
-      if (!dateStr || dateStr < todayStr || dateStr > endWindowStr) return;
+      if (!dateStr || !includePredicate(dateStr, startMs)) return;
 
       const source = ev.source === "google-calendar" ? "google-calendar" : "manual";
       const timed = ev.isAllDay ? false : hasExplicitClockTime(ev.startAt);
@@ -324,7 +335,7 @@
       const startTimeStr = timed ? toJakartaTimeStr(startMs) : "";
       const endTimeStr = timed && endMs > startMs ? toJakartaTimeStr(endMs) : "";
 
-      upcoming.push({
+      items.push({
         id: ev.id,
         source,
         calendarId: ev.calendarId || "",
@@ -351,15 +362,15 @@
       });
     });
 
-    upcoming.sort((a, b) => a.startMs - b.startMs);
+    items.sort((a, b) => a.startMs - b.startMs);
 
-    // Pairwise conflict check across upcoming 14-day events:
+    // Pairwise conflict check across schedule events:
     // 1. Team overlap for manual studio schedules
     // 2. Time overlap on the same date whenever a Google Calendar event overlaps another timed event
-    for (let i = 0; i < upcoming.length; i++) {
-      const a = upcoming[i];
-      for (let j = i + 1; j < upcoming.length; j++) {
-        const b = upcoming[j];
+    for (let i = 0; i < items.length; i++) {
+      const a = items[i];
+      for (let j = i + 1; j < items.length; j++) {
+        const b = items[j];
         if (a.dateStr !== b.dateStr) continue;
 
         const sameDayUntimed = !a.timed || !b.timed;
@@ -410,7 +421,27 @@
       }
     }
 
-    return upcoming;
+    return items;
+  }
+
+  function buildSchedule14Days(events = [], todayStr) {
+    const endWindowStr = addDaysToDateStr(todayStr, 14);
+    return mapAndDetectScheduleConflicts(
+      events,
+      todayStr,
+      (dateStr) => dateStr >= todayStr && dateStr <= endWindowStr
+    );
+  }
+
+  function buildScheduleForMonth(events = [], monthKey, todayStr) {
+    const targetMonth = /^\d{4}-\d{2}$/.test(String(monthKey || ""))
+      ? String(monthKey)
+      : toJakartaMonthKey(todayStr);
+    return mapAndDetectScheduleConflicts(
+      events,
+      todayStr,
+      (dateStr) => dateStr.slice(0, 7) === targetMonth
+    );
   }
 
   function buildLeadsPipeline(leads = [], todayStr) {
@@ -659,9 +690,12 @@
     const now = options.now !== undefined ? options.now : Date.now();
     const todayStr = options.todayStr || toJakartaDateStr(now);
     const monthKey = options.monthKey || toJakartaMonthKey(now);
+    const scheduleMonth = options.scheduleMonth || monthKey;
 
     const projectsList = buildProjectsList(raw.schools || [], raw.projects || [], todayStr);
-    const schedule14Days = buildSchedule14Days(raw.events || [], todayStr);
+    const scheduleEvents = options.scheduleMonth
+      ? buildScheduleForMonth(raw.events || [], scheduleMonth, todayStr)
+      : buildSchedule14Days(raw.events || [], todayStr);
     const leadsPipeline = buildLeadsPipeline(raw.leads || [], todayStr);
     const financials = computeFinancialMetrics(
       {
@@ -678,12 +712,13 @@
       (p) => p.completed && p.completedAtMonthKey === monthKey
     );
 
-    const scheduleConflictsCount = schedule14Days.filter((e) => e.conflicts.length > 0).length;
+    const scheduleConflictsCount = scheduleEvents.filter((e) => e.conflicts.length > 0).length;
 
     return {
       meta: {
         todayStr,
         monthKey,
+        scheduleMonth,
         prevMonthKey: financials.prevMonthKey,
         generatedAt: new Date(parseToMs(now) || Date.now()).toISOString(),
       },
@@ -710,8 +745,9 @@
         }, {}),
       },
       schedule: {
-        events: schedule14Days,
-        total: schedule14Days.length,
+        monthKey: scheduleMonth,
+        events: scheduleEvents,
+        total: scheduleEvents.length,
         conflictsCount: scheduleConflictsCount,
       },
       leads: leadsPipeline,
@@ -735,10 +771,12 @@
     addDaysToDateStr,
     diffDaysDateStr,
     getPrevMonthKey,
+    getNextMonthKey,
     normalizeService,
     parseTeamMembers,
     buildProjectsList,
     buildSchedule14Days,
+    buildScheduleForMonth,
     buildLeadsPipeline,
     resolveInvoiceFinancials,
     computeFinancialMetrics,

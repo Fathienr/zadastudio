@@ -17,13 +17,15 @@
   const GCAL_APP_NAME = "zadaGcalAuth";
   const CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3";
 
-  // In-memory OAuth state (NEVER persisted to localStorage or sessionStorage)
+  // In-memory OAuth & server auto-sync state (NEVER persisted to localStorage or sessionStorage)
   let cachedAccessToken = null;
   let connectedEmail = "";
   let isSigningIn = false;
   let gcalConfigCache = null;
   let gcalAuthInstance = null;
   let authUnsubscribe = null;
+  let serverAutoMode = false;
+  let serverMode = "none";
 
   function loadCalendarPreference() {
     try {
@@ -221,8 +223,78 @@
     return Boolean(cachedAccessToken);
   }
 
+  function isServerAutoMode() {
+    return Boolean(serverAutoMode);
+  }
+
+  function getServerMode() {
+    return serverMode;
+  }
+
+  function hasActiveConnection() {
+    return Boolean(serverAutoMode || cachedAccessToken);
+  }
+
   function getConnectedEmail() {
     return connectedEmail;
+  }
+
+  async function getOwnerIdToken() {
+    if (typeof firebase === "undefined" || typeof firebase.auth !== "function") {
+      return null;
+    }
+    const primaryAuth = typeof auth !== "undefined" && auth ? auth : firebase.auth();
+    const user = primaryAuth && primaryAuth.currentUser ? primaryAuth.currentUser : null;
+    if (!user || typeof user.getIdToken !== "function") {
+      return null;
+    }
+    return user.getIdToken();
+  }
+
+  async function serverCalendarFetch(paramsObj) {
+    const idToken = await getOwnerIdToken();
+    if (!idToken) {
+      throw new Error("Sesi login Owner belum aktif.");
+    }
+    const params = new URLSearchParams(paramsObj || {});
+    const res = await fetch(`/api/gcal-events?${params.toString()}`, {
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(body?.error || `Gagal menghubungi server Google Calendar (${res.status}).`);
+    }
+    return body;
+  }
+
+  async function checkServerCalendarConfig() {
+    try {
+      const data = await serverCalendarFetch({ action: "list" });
+      if (data && data.configured) {
+        serverAutoMode = true;
+        serverMode = data.mode || "service-account";
+        return {
+          configured: true,
+          mode: serverMode,
+          calendars: Array.isArray(data.calendars) ? data.calendars : [],
+        };
+      }
+      serverAutoMode = false;
+      serverMode = "none";
+      return { configured: false, mode: "none", calendars: [] };
+    } catch (err) {
+      serverAutoMode = false;
+      serverMode = "none";
+      return {
+        configured: false,
+        mode: "none",
+        calendars: [],
+        error: err?.message || "Koneksi otomatis kalender belum aktif.",
+      };
+    }
   }
 
   async function calendarApiFetch(url) {
@@ -262,6 +334,10 @@
   }
 
   async function fetchCalendarList() {
+    if (serverAutoMode) {
+      const data = await serverCalendarFetch({ action: "list" });
+      return Array.isArray(data?.calendars) ? data.calendars : [];
+    }
     const url = `${CALENDAR_API_BASE}/users/me/calendarList?minAccessRole=reader&maxResults=100`;
     const payload = await calendarApiFetch(url);
     const items = Array.isArray(payload?.items) ? payload.items : [];
@@ -383,6 +459,16 @@
   }
 
   async function fetchMonthEvents(calendarId, calendarName, monthKey) {
+    if (serverAutoMode) {
+      if (!calendarId) return [];
+      const data = await serverCalendarFetch({
+        action: "events",
+        calendarId,
+        month: monthKey,
+        calendarName: calendarName || "",
+      });
+      return Array.isArray(data?.events) ? data.events : [];
+    }
     const { startDay, endDay } = getMonthDayRange(monthKey);
     return fetchEventsRange(calendarId, calendarName, startDay, endDay);
   }
@@ -393,6 +479,10 @@
     connectGoogleCalendar,
     disconnectGoogleCalendar,
     hasAccessToken,
+    hasActiveConnection,
+    isServerAutoMode,
+    getServerMode,
+    checkServerCalendarConfig,
     getConnectedEmail,
     loadCalendarPreference,
     saveCalendarPreference,
