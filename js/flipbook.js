@@ -428,7 +428,7 @@
       ]);
       const proxyUrl = buildProxyUrl(rawTargetUrl);
 
-      // Quick preflight check to surface clear proxy errors (e.g. private Drive link)
+      // Quick preflight probe: validates access AND gives exact total byte length + first 1KB
       const probe = await fetch(proxyUrl, {
         method: 'GET',
         headers: { Range: 'bytes=0-1023' },
@@ -448,24 +448,117 @@
         } catch {}
         throw new Error('Endpoint /api/pdf-proxy tidak aktif atau tautan mengembalikan halaman HTML.');
       }
-      try {
-        await probe.body?.cancel();
-      } catch {}
+
+      const contentRange = probe.headers.get('content-range') || '';
+      const rangeTotalMatch = contentRange.match(/\/(\d+)$/);
+      const totalLength = rangeTotalMatch ? Number(rangeTotalMatch[1]) : 0;
+      const supportsByteRange =
+        probe.status === 206 &&
+        Number.isFinite(totalLength) &&
+        totalLength > 0 &&
+        typeof pdfjsLib.PDFDataRangeTransport === 'function';
+
+      let initialData = null;
+      if (supportsByteRange) {
+        const buf = await probe.arrayBuffer();
+        initialData = new Uint8Array(buf);
+      } else {
+        try {
+          await probe.body?.cancel();
+        } catch {}
+      }
 
       this.loadingTextEl.textContent =
         this.qualityMode === 'hd' ? 'Memuat indeks halaman (HD)…' : 'Memuat indeks halaman (Hemat)…';
 
-      const loadingTask = pdfjsLib.getDocument({
-        url: proxyUrl,
+      const docOptions = {
         rangeChunkSize: RANGE_CHUNK_SIZE,
         disableAutoFetch: true,
-        disableStream: false,
+        disableStream: true,
         cMapUrl: `${assetBase}/cmaps/`,
         cMapPacked: true,
         standardFontDataUrl: `${assetBase}/standard_fonts/`,
         wasmUrl: `${assetBase}/wasm/`,
-      });
+      };
 
+      if (supportsByteRange && initialData && initialData.byteLength > 0) {
+        const MAX_SUBRANGE_BYTES = 1048576; // 1 MB max per serverless/proxy HTTP call
+        class ZadaRangeTransport extends pdfjsLib.PDFDataRangeTransport {
+          constructor(length, firstChunk) {
+            super(length, firstChunk, false);
+            this._aborted = false;
+            this._controllers = new Set();
+          }
+
+          async _fetchSubRange(offset, subEnd) {
+            for (let attempt = 0; attempt < 2; attempt++) {
+              if (this._aborted) return;
+              const controller = new AbortController();
+              this._controllers.add(controller);
+              try {
+                const res = await fetch(proxyUrl, {
+                  method: 'GET',
+                  headers: { Range: `bytes=${offset}-${subEnd - 1}` },
+                  signal: controller.signal,
+                });
+                if (res.status >= 500 && attempt === 0) {
+                  try {
+                    await res.body?.cancel();
+                  } catch {}
+                  await new Promise((r) => setTimeout(r, 250));
+                  continue;
+                }
+                if (!res.ok && res.status !== 206) {
+                  throw new Error(`Gagal memuat bagian PDF (HTTP ${res.status}).`);
+                }
+                const ab = await res.arrayBuffer();
+                if (!this._aborted) {
+                  this.onDataRange(offset, new Uint8Array(ab));
+                }
+                return;
+              } catch (err) {
+                if (this._aborted || err?.name === 'AbortError') return;
+                if (attempt === 0) {
+                  await new Promise((r) => setTimeout(r, 250));
+                  continue;
+                }
+                console.warn(`[ZadaFlipbook] range fetch error ${offset}-${subEnd - 1}:`, err);
+              } finally {
+                this._controllers.delete(controller);
+              }
+            }
+          }
+
+          requestDataRange(begin, end) {
+            if (this._aborted || begin >= end) return;
+            const cappedEnd = Math.min(end, this.length);
+            (async () => {
+              for (let offset = begin; offset < cappedEnd; offset += MAX_SUBRANGE_BYTES) {
+                if (this._aborted) break;
+                const subEnd = Math.min(offset + MAX_SUBRANGE_BYTES, cappedEnd);
+                await this._fetchSubRange(offset, subEnd);
+              }
+            })();
+          }
+
+          abort() {
+            this._aborted = true;
+            for (const c of this._controllers) {
+              try {
+                c.abort();
+              } catch {}
+            }
+            this._controllers.clear();
+          }
+        }
+
+        docOptions.length = totalLength;
+        docOptions.range = new ZadaRangeTransport(totalLength, initialData);
+      } else {
+        docOptions.url = proxyUrl;
+      }
+
+      const loadingTask = pdfjsLib.getDocument(docOptions);
       return loadingTask.promise;
     }
 

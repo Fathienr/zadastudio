@@ -692,6 +692,7 @@ if (editionVerifyBtn) {
           url: proxyUrl,
           rangeChunkSize: 65536,
           disableAutoFetch: true,
+          disableStream: true,
           cMapUrl: `${assetBase}/cmaps/`,
           cMapPacked: true,
           standardFontDataUrl: `${assetBase}/standard_fonts/`,

@@ -335,17 +335,19 @@ export async function fetchPdfUpstream(rawUrl, { method = 'GET', rangeHeader = '
 
   const cached = driveResolvedCache.get(driveId);
   if (cached && cached.expiresAt > Date.now()) {
-    const attempt = await safeFetchFollowRedirects(cached.url, {
-      method,
-      headers: reqHeaders,
-      cookie: cached.cookie,
-    });
-    const ct = (attempt.res.headers.get('content-type') || '').toLowerCase();
-    if (!ct.includes('text/html') && attempt.res.status < 400) {
-      return attempt;
-    }
     try {
-      await attempt.res.body?.cancel();
+      const attempt = await safeFetchFollowRedirects(cached.url, {
+        method,
+        headers: reqHeaders,
+        cookie: cached.cookie,
+      });
+      const ct = (attempt.res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('text/html') && attempt.res.status < 400) {
+        return attempt;
+      }
+      try {
+        await attempt.res.body?.cancel();
+      } catch {}
     } catch {}
     driveResolvedCache.delete(driveId);
   }
@@ -582,10 +584,12 @@ export async function handlePdfProxy(req, res) {
 
     const nodeStream = Readable.fromWeb(upstream.body);
     const cleanup = () => {
-      if (!nodeStream.destroyed) nodeStream.destroy();
+      if (!res.writableEnded && !nodeStream.destroyed) {
+        nodeStream.destroy();
+      }
     };
-    req.on('close', cleanup);
     res.on('close', cleanup);
+    res.on('error', cleanup);
     nodeStream.on('error', (err) => {
       console.warn('[pdf-proxy] stream error:', err.message);
       if (!res.headersSent) {
