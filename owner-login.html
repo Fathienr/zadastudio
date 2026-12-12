@@ -25,14 +25,12 @@
 
     <div class="auth-error" id="owner-auth-error" role="alert"></div>
 
-    <!-- Box bantuan jika user sudah login Auth tapi belum punya dokumen roles/{uid} -->
-    <div id="owner-role-help" style="display: none; text-align: left; margin-bottom: 1rem; padding: 0.9rem; border-radius: 10px; border: 1px solid rgba(217, 119, 6, 0.35); background: rgba(217, 119, 6, 0.08); font-size: 0.82rem; line-height: 1.5;">
-      <strong>Akun belum terdaftar di koleksi peran.</strong>
-      <p style="margin: 0.35rem 0 0.5rem;">Buat dokumen di Firestore pada jalur <code class="mono-num">roles/<span id="help-uid-inline"></span></code> dengan field <code class="mono-num">role: "owner"</code> atau <code class="mono-num">"admin"</code>.</p>
-      <div class="owner-uid-box" id="help-uid-box">—</div>
+    <!-- Informasi formal jika akun Auth belum memiliki wewenang Owner / Admin -->
+    <div id="owner-role-help" style="display: none; text-align: left; margin-bottom: 1rem; padding: 0.95rem 1rem; border-radius: 10px; border: 1px solid var(--glass-border); background: var(--color-surface-2); font-size: 0.84rem; line-height: 1.55;">
+      <strong>Wewenang Akses Belum Aktif</strong>
+      <p style="margin: 0.35rem 0 0.65rem; color: var(--color-text-dim);">Akun <strong id="help-email-inline">yang digunakan</strong> belum terdaftar untuk mengakses Dashboard Owner. Silakan hubungi pengelola sistem ZADA Studio untuk aktivasi wewenang, atau masuk dengan akun lain.</p>
       <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-        <button type="button" class="btn btn-outline btn-sm" id="btn-copy-uid">Salin UID</button>
-        <button type="button" class="btn btn-outline btn-sm" id="btn-signout-switch">Keluar &amp; Ganti Akun</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-signout-switch">Masuk dengan Akun Lain</button>
       </div>
     </div>
 
@@ -73,9 +71,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("owner-login-form");
   const errorEl = document.getElementById("owner-auth-error");
   const roleHelpBox = document.getElementById("owner-role-help");
-  const helpUidInline = document.getElementById("help-uid-inline");
-  const helpUidBox = document.getElementById("help-uid-box");
-  const btnCopyUid = document.getElementById("btn-copy-uid");
+  const helpEmailInline = document.getElementById("help-email-inline");
   const btnSignout = document.getElementById("btn-signout-switch");
   const btnSubmit = document.getElementById("btn-owner-submit");
   const emailInput = document.getElementById("owner-email");
@@ -100,20 +96,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  if (btnCopyUid) {
-    btnCopyUid.addEventListener("click", async () => {
-      const uid = helpUidBox.textContent.trim();
-      if (!uid || uid === "—") return;
-      try {
-        await navigator.clipboard.writeText(uid);
-        btnCopyUid.textContent = "UID Disalin";
-        setTimeout(() => { btnCopyUid.textContent = "Salin UID"; }, 1800);
-      } catch {
-        btnCopyUid.textContent = "Salin Manual di Atas";
-      }
-    });
-  }
-
   if (btnSignout) {
     btnSignout.addEventListener("click", async () => {
       await auth.signOut();
@@ -133,11 +115,10 @@ document.addEventListener("DOMContentLoaded", () => {
     },
     onUnauthorized: (res) => {
       if (res && res.uid) {
-        helpUidInline.textContent = res.uid;
-        helpUidBox.textContent = res.uid;
+        if (helpEmailInline) helpEmailInline.textContent = res.email || "yang digunakan";
         roleHelpBox.style.display = "block";
         form.style.display = "none";
-        showError(res.message || "Akun ini belum memiliki izin peran Owner atau Admin.");
+        showError(res.message || "Akun ini belum memiliki wewenang akses Dashboard Owner.");
       }
     },
   });
@@ -167,12 +148,11 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       if (cred.user?.uid) {
-        helpUidInline.textContent = cred.user.uid;
-        helpUidBox.textContent = cred.user.uid;
+        if (helpEmailInline) helpEmailInline.textContent = cred.user.email || email || "yang digunakan";
         roleHelpBox.style.display = "block";
         form.style.display = "none";
       }
-      showError(check.message || "Akun belum memiliki peran Owner atau Admin.");
+      showError(check.message || "Akun ini belum memiliki wewenang akses Dashboard Owner.");
     } catch (err) {
       let msg = "Email atau kata sandi tidak sesuai.";
       if (err.code === "auth/invalid-email") {

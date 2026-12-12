@@ -8,15 +8,94 @@
   const ZOOM_LEVELS = [1, 1.4, 1.8];
   const RANGE_CHUNK_SIZE = 65536;
 
+  const PDFJS_LOCAL_BASE = '/vendor/pdfjs';
+  const PDFJS_CDN_BASES = [
+    'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438',
+    'https://unpkg.com/pdfjs-dist@6.5.438',
+  ];
+  const PAGEFLIP_CSS_CDNS = [
+    'https://cdn.jsdelivr.net/npm/page-flip@2.0.7/src/Style/stPageFlip.css',
+    'https://unpkg.com/page-flip@2.0.7/src/Style/stPageFlip.css',
+  ];
+  const PAGEFLIP_JS_CDNS = [
+    'https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.js',
+    'https://unpkg.com/page-flip@2.0.7/dist/js/page-flip.browser.js',
+  ];
+
   let pdfjsPromise = null;
   async function loadPdfJs() {
     if (!pdfjsPromise) {
-      pdfjsPromise = import('/vendor/pdfjs/build/pdf.min.mjs').then((lib) => {
-        lib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/build/pdf.worker.min.mjs';
-        return lib;
-      });
+      pdfjsPromise = (async () => {
+        try {
+          const lib = await import(`${PDFJS_LOCAL_BASE}/build/pdf.min.mjs`);
+          lib.GlobalWorkerOptions.workerSrc = `${PDFJS_LOCAL_BASE}/build/pdf.worker.min.mjs`;
+          return { lib, assetBase: PDFJS_LOCAL_BASE };
+        } catch (localErr) {
+          console.warn('[ZadaFlipbook] /vendor/pdfjs tidak tersedia, beralih ke CDN:', localErr?.message || localErr);
+        }
+
+        let lastErr = null;
+        for (const base of PDFJS_CDN_BASES) {
+          try {
+            const lib = await import(`${base}/build/pdf.min.mjs`);
+            const workerUrl = `${base}/build/pdf.worker.min.mjs`;
+            const workerBlob = new Blob([`import ${JSON.stringify(workerUrl)};`], {
+              type: 'text/javascript',
+            });
+            lib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(workerBlob);
+            return { lib, assetBase: base };
+          } catch (cdnErr) {
+            lastErr = cdnErr;
+          }
+        }
+        throw lastErr || new Error('Gagal memuat modul PDF.js dari server maupun CDN.');
+      })();
     }
     return pdfjsPromise;
+  }
+
+  function injectStylesheetOnce(href) {
+    if (document.querySelector(`link[href="${href}"]`)) return;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    document.head.appendChild(link);
+  }
+
+  function loadClassicScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.async = true;
+      s.crossOrigin = 'anonymous';
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error(`Gagal memuat skrip: ${src}`));
+      document.head.appendChild(s);
+    });
+  }
+
+  let pageFlipPromise = null;
+  async function ensurePageFlipLoaded() {
+    if (window.St && window.St.PageFlip) return;
+    if (!pageFlipPromise) {
+      pageFlipPromise = (async () => {
+        // Wait briefly in case deferred <script> tag on the page is still executing
+        if (document.readyState === 'loading') {
+          await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));
+        }
+        if (window.St && window.St.PageFlip) return;
+
+        injectStylesheetOnce(PAGEFLIP_CSS_CDNS[0]);
+        for (const src of PAGEFLIP_JS_CDNS) {
+          try {
+            await loadClassicScript(src);
+            if (window.St && window.St.PageFlip) return;
+          } catch {}
+        }
+        throw new Error('Library StPageFlip gagal dimuat.');
+      })();
+    }
+    return pageFlipPromise;
   }
 
   function detectSourceType(url) {
@@ -298,7 +377,10 @@
       this.loadingTextEl.textContent = 'Menghubungkan ke dokumen PDF…';
 
       try {
-        const pdfjsLib = await loadPdfJs();
+        const [{ lib: pdfjsLib, assetBase }] = await Promise.all([
+          loadPdfJs(),
+          ensurePageFlipLoaded(),
+        ]);
         const proxyUrl = buildProxyUrl(this.pdfUrl);
 
         // Quick preflight check to surface clear proxy errors (e.g. private Drive link)
@@ -314,6 +396,13 @@
           } catch {}
           throw new Error(errMsg);
         }
+        const probeCt = (probe.headers.get('content-type') || '').toLowerCase();
+        if (probeCt.includes('text/html')) {
+          try {
+            await probe.body?.cancel();
+          } catch {}
+          throw new Error('Endpoint /api/pdf-proxy tidak aktif atau tautan mengembalikan halaman HTML.');
+        }
         try {
           await probe.body?.cancel();
         } catch {}
@@ -324,10 +413,10 @@
           rangeChunkSize: RANGE_CHUNK_SIZE,
           disableAutoFetch: true,
           disableStream: false,
-          cMapUrl: '/vendor/pdfjs/cmaps/',
+          cMapUrl: `${assetBase}/cmaps/`,
           cMapPacked: true,
-          standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
-          wasmUrl: '/vendor/pdfjs/wasm/',
+          standardFontDataUrl: `${assetBase}/standard_fonts/`,
+          wasmUrl: `${assetBase}/wasm/`,
         });
 
         this.pdfDoc = await loadingTask.promise;

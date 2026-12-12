@@ -681,23 +681,36 @@
 .owner-gate-box {
   max-width: 540px;
   margin: 4rem auto;
-  padding: 2rem;
+  padding: 2.25rem 2rem;
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   border: 1px solid var(--glass-border);
   text-align: center;
 }
 
+.owner-gate-kicker {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.owner-account-box,
 .owner-uid-box {
-  margin: 1rem auto;
-  padding: 0.75rem 0.9rem;
+  margin: 1.1rem auto 0;
+  padding: 0.7rem 1rem;
   border-radius: var(--radius-sm);
-  border: 1px dashed var(--glass-border);
+  border: 1px solid var(--glass-border);
   background: var(--color-surface-2);
-  font-family: var(--font-mono, monospace);
-  font-size: 0.8rem;
-  word-break: break-all;
+  font-size: 0.84rem;
+  word-break: break-word;
+  color: var(--color-text-dim);
+}
+
+.owner-account-box strong {
   color: var(--color-text);
+  font-weight: 600;
 }
 
 /* ---------------- Responsive Breakpoints ---------------- */

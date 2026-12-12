@@ -445,6 +445,177 @@ const ZadaData = {
     return true;
   },
 
+  /* Mark every Yearbook school (public & password-protected) and any
+     standalone yearbook project docs as Stage 6 & completed: true. */
+  async markAllYearbooksCompleted({ onProgress } = {}) {
+    if (typeof db === "undefined" || !db) {
+      throw new Error("Koneksi Firestore belum tersedia.");
+    }
+
+    const nowIso = new Date().toISOString();
+    const schoolsSnap = await db.collection("schools").get();
+    const schoolDocs = schoolsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+
+    let projectDocs = [];
+    try {
+      const projectsSnap = await db.collection("projects").get();
+      projectDocs = projectsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    } catch (e) {
+      console.warn("[ZadaData] Gagal membaca koleksi projects saat bulk-complete:", e);
+    }
+
+    const projectBySchoolId = new Map();
+    const projectById = new Map();
+    projectDocs.forEach((p) => {
+      if (p.id) projectById.set(String(p.id), p);
+      if (p.schoolId) projectBySchoolId.set(String(p.schoolId), p);
+    });
+
+    let updated = 0;
+    let alreadyCompleted = 0;
+    let standaloneUpdated = 0;
+    const failed = [];
+    let processed = 0;
+
+    const batchSize = 4;
+    for (let i = 0; i < schoolDocs.length; i += batchSize) {
+      const slice = schoolDocs.slice(i, i + batchSize);
+      await Promise.all(
+        slice.map(async (school) => {
+          const schoolId = school.id;
+          try {
+            let existingEditions = school.editions || [];
+            let existingProgress = school.progress || null;
+            let protectedDocId = null;
+
+            if (school.hasPassword) {
+              const metaDoc = await db.collection("admin_meta").doc(schoolId).get();
+              const hash = metaDoc.exists ? metaDoc.data()?.hash : null;
+              if (!hash) {
+                throw new Error("Hash akses sekolah terproteksi tidak ditemukan di admin_meta.");
+              }
+              protectedDocId = `${schoolId}__${hash}`;
+              const protDoc = await db.collection("protected").doc(protectedDocId).get();
+              const protData = protDoc.exists ? protDoc.data() || {} : {};
+              existingEditions = Array.isArray(protData.editions) ? protData.editions : [];
+              existingProgress = protData.progress || null;
+            }
+
+            const isAlreadyDone =
+              Boolean(existingProgress?.completed) &&
+              Number(existingProgress?.currentStage) === 6;
+
+            if (isAlreadyDone) {
+              alreadyCompleted += 1;
+            } else {
+              const nextProgress = {
+                ...defaultProgress(),
+                ...(existingProgress || {}),
+                currentStage: 6,
+                completed: true,
+                statusBadge: "Lancar",
+                updatedAt: nowIso,
+              };
+
+              if (school.hasPassword && protectedDocId) {
+                await db.collection("protected").doc(protectedDocId).set({
+                  editions: existingEditions,
+                  progress: nextProgress,
+                });
+              } else {
+                await db.collection("schools").doc(schoolId).set(
+                  { progress: nextProgress },
+                  { merge: true }
+                );
+              }
+              updated += 1;
+            }
+
+            const linkedProj =
+              projectBySchoolId.get(String(schoolId)) ||
+              projectById.get(`school_${schoolId}`) ||
+              null;
+
+            if (linkedProj && !linkedProj.completed) {
+              try {
+                await db.collection("projects").doc(linkedProj.id).set(
+                  {
+                    completed: true,
+                    completedAt: linkedProj.completedAt || nowIso,
+                    statusBadge: "Selesai",
+                    updatedAt: nowIso,
+                  },
+                  { merge: true }
+                );
+              } catch (projErr) {
+                console.warn(`[ZadaData] Gagal sinkron proyek ${linkedProj.id}:`, projErr);
+              }
+            }
+          } catch (err) {
+            failed.push({
+              id: schoolId,
+              name: school.school || schoolId,
+              message: err?.message || String(err),
+            });
+          } finally {
+            processed += 1;
+            if (typeof onProgress === "function") {
+              onProgress({ processed, total: schoolDocs.length });
+            }
+          }
+        })
+      );
+    }
+
+    const schoolIdsSet = new Set(schoolDocs.map((s) => String(s.id)));
+    const standaloneYearbooks = projectDocs.filter((p) => {
+      if (!p || !p.id) return false;
+      if (p.schoolId && schoolIdsSet.has(String(p.schoolId))) return false;
+      if (String(p.id).startsWith("school_") && schoolIdsSet.has(String(p.id).slice(7))) return false;
+      const svc = String(p.service || "").trim().toLowerCase();
+      return (svc === "yearbook" || svc === "buku tahunan") && !p.completed;
+    });
+
+    for (let i = 0; i < standaloneYearbooks.length; i += batchSize) {
+      const slice = standaloneYearbooks.slice(i, i + batchSize);
+      await Promise.all(
+        slice.map(async (proj) => {
+          try {
+            await db.collection("projects").doc(proj.id).set(
+              {
+                stage: 6,
+                completed: true,
+                completedAt: proj.completedAt || nowIso,
+                statusBadge: "Selesai",
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            );
+            standaloneUpdated += 1;
+          } catch (err) {
+            failed.push({
+              id: proj.id,
+              name: proj.clientName || proj.id,
+              message: err?.message || String(err),
+            });
+          }
+        })
+      );
+    }
+
+    try {
+      await this.getAllSchools();
+    } catch (e) {}
+
+    return {
+      total: schoolDocs.length,
+      updated,
+      alreadyCompleted,
+      standaloneUpdated,
+      failed,
+    };
+  },
+
   async _savePortal(schoolId, school, editions, progress) {
     const combinedThemes = getSchoolThemes({ ...school, editions });
     try {

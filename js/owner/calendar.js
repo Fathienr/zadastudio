@@ -122,8 +122,15 @@
     isSigningIn = true;
     try {
       const result = await gcalAuth.signInWithPopup(provider);
-      const credential = firebase.auth.GoogleAuthProvider.credentialFromResult(result);
-      const token = credential && credential.accessToken ? credential.accessToken : null;
+      const credential =
+        (result && result.credential) ||
+        (typeof firebase.auth.GoogleAuthProvider.credentialFromResult === "function"
+          ? firebase.auth.GoogleAuthProvider.credentialFromResult(result)
+          : null);
+      const token =
+        (credential && credential.accessToken) ||
+        (result && result._tokenResponse && result._tokenResponse.oauthAccessToken) ||
+        null;
       if (!token) {
         throw new Error("Token akses Google Calendar tidak diperoleh. Coba hubungkan ulang.");
       }
@@ -136,6 +143,19 @@
       }
       if (err && err.code === "auth/popup-blocked") {
         throw new Error("Popup login diblokir oleh browser. Izinkan popup untuk situs ini lalu coba lagi.");
+      }
+      if (err && err.code === "auth/unauthorized-domain") {
+        const host = root.location && root.location.hostname ? root.location.hostname : "domain ini";
+        const proj = gcalConfigCache && gcalConfigCache.projectId ? gcalConfigCache.projectId : "Firebase OAuth";
+        throw new Error(
+          `Domain "${host}" belum diizinkan untuk login Google. Tambahkan "${host}" ke Firebase Console (project ${proj}) -> Authentication -> Settings -> Authorized domains.`
+        );
+      }
+      if (err && err.code === "auth/operation-not-allowed") {
+        const proj = gcalConfigCache && gcalConfigCache.projectId ? gcalConfigCache.projectId : "Firebase OAuth";
+        throw new Error(
+          `Penyedia login Google belum diaktifkan di Firebase Console (project ${proj}) -> Authentication -> Sign-in method.`
+        );
       }
       throw err;
     } finally {

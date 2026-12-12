@@ -109,9 +109,15 @@
     });
   }
 
-  function openConfirm(title, message, onProceed) {
+  function openConfirm(title, message, onProceed, options = {}) {
     document.getElementById("confirm-title").textContent = title;
     document.getElementById("confirm-message").textContent = message;
+    const proceedBtn = document.getElementById("btn-confirm-proceed");
+    if (proceedBtn) {
+      proceedBtn.textContent = options.confirmText || "Ya, Lanjutkan";
+      proceedBtn.classList.remove("btn-danger", "btn-primary");
+      proceedBtn.classList.add(options.variant === "primary" ? "btn-primary" : "btn-danger");
+    }
     state.confirmAction = onProceed;
     openModal("modal-confirm");
   }
@@ -1145,6 +1151,43 @@
       if (state.snapshot) renderProjectsZone(state.snapshot);
     });
 
+    const completeAllYearbooksBtn = document.getElementById("btn-complete-all-yearbooks");
+    completeAllYearbooksBtn?.addEventListener("click", () => {
+      if (completeAllYearbooksBtn.disabled) return;
+      openConfirm(
+        "Tandai Semua Buku Tahunan Selesai?",
+        "Semua proyek buku tahunan (Yearbook) yang belum selesai akan diatur ke Tahap 6/6 dengan status Selesai.",
+        async () => {
+          if (!window.ZadaData || typeof window.ZadaData.markAllYearbooksCompleted !== "function") {
+            throw new Error("Fungsi pembaruan massal Yearbook tidak tersedia.");
+          }
+          const originalLabel = completeAllYearbooksBtn.textContent;
+          completeAllYearbooksBtn.disabled = true;
+          completeAllYearbooksBtn.textContent = "Memperbarui...";
+          try {
+            const res = await window.ZadaData.markAllYearbooksCompleted({
+              onProgress: ({ processed, total }) => {
+                completeAllYearbooksBtn.textContent = `Memperbarui ${processed}/${total}...`;
+              },
+            });
+            await refreshData();
+            const totalChanged = res.updated + res.standaloneUpdated;
+            if (res.failed.length > 0) {
+              showToast(`${totalChanged} buku tahunan selesai, ${res.failed.length} gagal diperbarui.`);
+            } else if (totalChanged === 0) {
+              showToast("Semua proyek buku tahunan sudah berstatus Selesai.");
+            } else {
+              showToast(`${totalChanged} proyek buku tahunan berhasil ditandai Selesai.`);
+            }
+          } finally {
+            completeAllYearbooksBtn.disabled = false;
+            completeAllYearbooksBtn.textContent = originalLabel;
+          }
+        },
+        { confirmText: "Ya, Tandai Selesai", variant: "primary" }
+      );
+    });
+
     // Finance ledger tabs
     document.getElementById("finance-ledger-tabs")?.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-ledger-tab]");
@@ -1440,20 +1483,15 @@
         headerControls.style.display = "none";
         deniedGate.style.display = "block";
         document.getElementById("owner-denied-msg").textContent =
-          res?.message || "Akun Anda belum memiliki hak akses Owner atau Admin.";
-        if (res?.uid) {
-          const uidBox = document.getElementById("denied-uid-box");
-          const copyBtn = document.getElementById("btn-denied-copy-uid");
-          uidBox.textContent = `UID: ${res.uid}`;
-          uidBox.style.display = "block";
-          copyBtn.style.display = "inline-flex";
-          copyBtn.onclick = async () => {
-            try {
-              await navigator.clipboard.writeText(res.uid);
-              copyBtn.textContent = "UID Disalin";
-              setTimeout(() => { copyBtn.textContent = "Salin UID"; }, 1800);
-            } catch {}
-          };
+          res?.message || "Akun Anda belum memiliki wewenang akses untuk Dashboard Owner ZADA Studio.";
+        const accountBox = document.getElementById("denied-account-box");
+        if (accountBox) {
+          if (res?.email) {
+            accountBox.innerHTML = `Akun aktif saat ini: <strong>${esc(res.email)}</strong>`;
+            accountBox.style.display = "block";
+          } else {
+            accountBox.style.display = "none";
+          }
         }
       },
       onAuthorized: (authInfo) => {

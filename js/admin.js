@@ -315,6 +315,42 @@ function closeSchoolModal() {
 }
 
 document.getElementById("btn-add-school").addEventListener("click", () => openSchoolModal(null));
+document.getElementById("btn-admin-complete-all-yearbooks")?.addEventListener("click", () => {
+  showCustomConfirmDialog({
+    icon: "✅",
+    title: "Tandai Semua Buku Tahunan Selesai?",
+    message: "Seluruh sekolah mitra Yearbook yang belum selesai akan diatur ke Tahap 6/6 (Pengarsipan) dengan status Selesai.",
+    confirmText: "Ya, Tandai Selesai",
+    confirmBg: "#16a34a",
+    onConfirm: async () => {
+      try {
+        showSavingLoadingPopup("⏳ Memperbarui Progres...", "Sedang menandai seluruh buku tahunan menjadi Selesai...");
+        const res = await ZadaData.markAllYearbooksCompleted({
+          onProgress: ({ processed, total }) => {
+            const textEl = document.getElementById("zadaLoadingText");
+            if (textEl) {
+              textEl.textContent = `Memperbarui progres buku tahunan (${processed}/${total})...`;
+            }
+          },
+        });
+        await renderSchoolTable();
+        const totalChanged = res.updated + res.standaloneUpdated;
+        if (res.failed.length > 0) {
+          showToast(`⚠️ ${totalChanged} sekolah selesai, ${res.failed.length} gagal diperbarui.`);
+        } else if (totalChanged === 0) {
+          showToast("✅ Semua buku tahunan sudah berstatus Selesai.");
+        } else {
+          showToast(`✅ ${totalChanged} buku tahunan berhasil ditandai Selesai.`);
+        }
+      } catch (err) {
+        console.error("Gagal menandai semua buku tahunan selesai:", err);
+        showToast(err?.message || "⚠️ Gagal memperbarui progres buku tahunan.");
+      } finally {
+        hideSavingLoadingPopup();
+      }
+    },
+  });
+});
 document.getElementById("btn-school-cancel").addEventListener("click", closeSchoolModal);
 schoolOverlay.addEventListener("click", (e) => {
   if (e.target === schoolOverlay) closeSchoolModal();
@@ -603,13 +639,29 @@ if (editionVerifyBtn) {
       // Detect PDF page count cleanly using pdfjs-dist byte-range loader
       let pageCount = 0;
       try {
-        const pdfjsLib = await import("/vendor/pdfjs/build/pdf.min.mjs");
-        pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/build/pdf.worker.min.mjs";
+        let pdfjsLib;
+        let assetBase = "/vendor/pdfjs";
+        try {
+          pdfjsLib = await import("/vendor/pdfjs/build/pdf.min.mjs");
+          pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/build/pdf.worker.min.mjs";
+        } catch {
+          assetBase = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438";
+          pdfjsLib = await import(`${assetBase}/build/pdf.min.mjs`);
+          const workerBlob = new Blob(
+            [`import ${JSON.stringify(`${assetBase}/build/pdf.worker.min.mjs`)};`],
+            { type: "text/javascript" }
+          );
+          pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(workerBlob);
+        }
         const proxyUrl = `/api/pdf-proxy?url=${encodeURIComponent(rawUrl)}`;
         const doc = await pdfjsLib.getDocument({
           url: proxyUrl,
           rangeChunkSize: 65536,
           disableAutoFetch: true,
+          cMapUrl: `${assetBase}/cmaps/`,
+          cMapPacked: true,
+          standardFontDataUrl: `${assetBase}/standard_fonts/`,
+          wasmUrl: `${assetBase}/wasm/`,
         }).promise;
         pageCount = doc.numPages || 0;
         await doc.destroy();
@@ -1253,7 +1305,7 @@ async function editGalleryPhoto(id) {
 }
 
 // Custom Confirm Modal (avoiding blocked native confirm() in iframe/previews)
-function showCustomConfirmDialog({ title, message, confirmText = "Ya, Hapus", onConfirm }) {
+function showCustomConfirmDialog({ title, message, confirmText = "Ya, Hapus", icon = "🗑️", confirmBg = "#ef4444", onConfirm }) {
   let modal = document.getElementById("zadaConfirmModal");
   if (!modal) {
     modal = document.createElement("div");
@@ -1262,7 +1314,7 @@ function showCustomConfirmDialog({ title, message, confirmText = "Ya, Hapus", on
     modal.style.cssText = "z-index: 10001; background: rgba(15, 23, 42, 0.88); backdrop-filter: blur(10px); display: flex; align-items: center; justify-content: center; position: fixed; inset: 0;";
     modal.innerHTML = `
       <div style="background: var(--color-surface, #1e293b); border: 1px solid var(--glass-border, rgba(255,255,255,0.15)); padding: 2rem; border-radius: 18px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.5); max-width: 400px; width: 90%;">
-        <div style="font-size: 2.5rem; margin-bottom: 0.6rem;">🗑️</div>
+        <div id="zadaConfirmIcon" style="font-size: 2.5rem; margin-bottom: 0.6rem;">🗑️</div>
         <h3 id="zadaConfirmTitle" style="font-size: 1.25rem; color: #fff; margin-bottom: 0.5rem; font-weight: 700;">Hapus Foto?</h3>
         <p id="zadaConfirmMessage" style="font-size: 0.88rem; color: var(--color-text-dim, #94a3b8); margin-bottom: 1.5rem; line-height: 1.5;">Apakah Anda yakin ingin menghapus foto ini dari galeri studio ZADA?</p>
         <div style="display: flex; gap: 0.75rem; justify-content: center;">
@@ -1274,11 +1326,14 @@ function showCustomConfirmDialog({ title, message, confirmText = "Ya, Hapus", on
     document.body.appendChild(modal);
   }
 
+  const iconEl = document.getElementById("zadaConfirmIcon");
+  if (iconEl) iconEl.textContent = icon;
   document.getElementById("zadaConfirmTitle").textContent = title || "Konfirmasi Hapus";
   document.getElementById("zadaConfirmMessage").textContent = message || "Apakah Anda yakin ingin menghapus data ini?";
   const okBtn = document.getElementById("zadaConfirmOkBtn");
   const cancelBtn = document.getElementById("zadaConfirmCancelBtn");
   okBtn.textContent = confirmText;
+  okBtn.style.background = confirmBg;
 
   modal.style.display = "flex";
   modal.classList.add("open");

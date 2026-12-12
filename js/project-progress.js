@@ -27,11 +27,12 @@ document.addEventListener("DOMContentLoaded", async () => {
           level: "SMA/MA",
           hasPassword: false,
           progress: {
-            currentStage: 3,
+            currentStage: 6,
+            completed: true,
             pic: "M. Rizky (Lead Layout)",
-            statusBadge: "Revisi Klien",
-            note: "Draf desain bab 1-3 telah diunggah. Panitia sekolah dimohon melakukan Final Review.",
-            teamReport: "Editing foto kandid & layout kelas 12 IPA telah rampung 90%. Menunggu konfirmasi revisi panitia.",
+            statusBadge: "Lancar",
+            note: "Seluruh proses produksi buku tahunan, distribusi, dan pengarsipan digital telah selesai.",
+            teamReport: "Flipbook, cetak fisik, dan arsip master ZADA telah diselesaikan.",
             updatedAt: new Date().toISOString()
           }
         },
@@ -41,11 +42,12 @@ document.addEventListener("DOMContentLoaded", async () => {
           level: "SMA/MA",
           hasPassword: false,
           progress: {
-            currentStage: 2,
+            currentStage: 6,
+            completed: true,
             pic: "Tim Fotografi Studio",
             statusBadge: "Lancar",
-            note: "Sesi Photoshoot outdoor telah selesai. Tim editing sedang memproses pewarnaan foto.",
-            teamReport: "500+ foto mentah dari sesi pemotretan studio & outdoor telah disortir.",
+            note: "Seluruh proses produksi buku tahunan, distribusi, dan pengarsipan digital telah selesai.",
+            teamReport: "Flipbook, cetak fisik, dan arsip master ZADA telah diselesaikan.",
             updatedAt: new Date().toISOString()
           }
         },
@@ -55,11 +57,12 @@ document.addEventListener("DOMContentLoaded", async () => {
           level: "SMP/MTs",
           hasPassword: false,
           progress: {
-            currentStage: 4,
+            currentStage: 6,
+            completed: true,
             pic: "Tim Produksi & Cetak ZADA",
-            statusBadge: "Proses Cetak",
-            note: "Final Review telah disetujui. Flipbook digital aktif & dummy cetak sedang diproduksi.",
-            teamReport: "Buku telah dikirim ke percetakan mitra untuk sampel proofing.",
+            statusBadge: "Lancar",
+            note: "Seluruh proses produksi buku tahunan, distribusi, dan pengarsipan digital telah selesai.",
+            teamReport: "Flipbook, cetak fisik, dan arsip master ZADA telah diselesaikan.",
             updatedAt: new Date().toISOString()
           }
         }

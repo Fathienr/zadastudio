@@ -14,7 +14,7 @@
       return {
         authorized: false,
         reason: "db-unavailable",
-        message: "Koneksi database Firestore belum siap.",
+        message: "Layanan verifikasi akses sedang tidak tersedia. Silakan coba beberapa saat lagi.",
         role: null,
       };
     }
@@ -25,7 +25,7 @@
         return {
           authorized: false,
           reason: "no-role",
-          message: `Akun (${user.email || user.uid}) belum memiliki dokumen peran di koleksi roles/${user.uid}.`,
+          message: `Akun (${user.email || "yang sedang digunakan"}) belum terdaftar dengan wewenang Owner atau Administrator. Silakan hubungi pengelola sistem ZADA Studio untuk aktivasi akses.`,
           uid: user.uid,
           email: user.email || "",
           role: null,
@@ -38,7 +38,7 @@
         return {
           authorized: false,
           reason: "forbidden-role",
-          message: `Peran "${role || "tidak diketahui"}" tidak memiliki akses ke Dashboard Owner.`,
+          message: "Akun Anda saat ini tidak memiliki wewenang untuk mengakses Dashboard Owner ZADA Studio.",
           uid: user.uid,
           email: user.email || "",
           role,
@@ -59,7 +59,7 @@
           authorized: false,
           reason: "permission-denied",
           message:
-            "Akses ditolak oleh Firestore Rules saat membaca peran akun. Pastikan rules untuk koleksi roles/{uid} sudah terpasang dan dokumen peran akun ini tersedia.",
+            "Verifikasi hak akses akun tidak dapat diproses saat ini. Silakan hubungi administrator sistem ZADA Studio.",
           uid: user.uid,
           email: user.email || "",
           role: null,
@@ -69,7 +69,7 @@
       return {
         authorized: false,
         reason: "error",
-        message: err?.message || "Gagal memverifikasi peran pengguna.",
+        message: "Terjadi kendala saat memverifikasi hak akses akun. Silakan coba beberapa saat lagi.",
         uid: user.uid,
         email: user.email || "",
         role: null,

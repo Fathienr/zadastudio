@@ -56,13 +56,13 @@
 
     <!-- Unauthorized Gate -->
     <div id="owner-denied-gate" class="owner-gate-box" style="display: none;">
-      <h2 style="margin-top: 0;">Akses Terbatas</h2>
-      <p id="owner-denied-msg" style="color: var(--color-text-dim); font-size: 0.9rem; line-height: 1.5;"></p>
-      <div class="owner-uid-box" id="denied-uid-box" style="display: none;"></div>
-      <div style="display: flex; justify-content: center; gap: 0.6rem; flex-wrap: wrap; margin-top: 1.25rem;">
-        <button type="button" class="btn btn-outline btn-sm" id="btn-denied-copy-uid" style="display: none;">Salin UID</button>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-denied-logout">Keluar &amp; Login Ulang</button>
-        <a href="index.html" class="btn btn-outline btn-sm" style="text-decoration: none;">Website Utama</a>
+      <div class="owner-gate-kicker">ZADA STUDIO &middot; OTORISASI AKSES</div>
+      <h2 style="margin: 0.35rem 0 0.65rem;">Akses Dibatasi</h2>
+      <p id="owner-denied-msg" style="color: var(--color-text-dim); font-size: 0.92rem; line-height: 1.6; margin: 0 auto; max-width: 44ch;"></p>
+      <div class="owner-account-box" id="denied-account-box" style="display: none;"></div>
+      <div style="display: flex; justify-content: center; gap: 0.65rem; flex-wrap: wrap; margin-top: 1.4rem;">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-denied-logout">Masuk dengan Akun Lain</button>
+        <a href="index.html" class="btn btn-outline btn-sm" style="text-decoration: none;">Kembali ke Beranda</a>
       </div>
     </div>
 
@@ -129,12 +129,15 @@
               <button type="button" class="owner-tab-btn" data-stage-filter="completed">Selesai</button>
             </div>
 
-            <select id="project-service-filter" class="owner-select-sm" aria-label="Filter layanan proyek">
-              <option value="all">Semua Layanan</option>
-              <option value="yearbook">Yearbook Sekolah</option>
-              <option value="studio">Foto Studio</option>
-              <option value="photobooth">Photo Booth</option>
-            </select>
+            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <select id="project-service-filter" class="owner-select-sm" aria-label="Filter layanan proyek">
+                <option value="all">Semua Layanan</option>
+                <option value="yearbook">Yearbook Sekolah</option>
+                <option value="studio">Foto Studio</option>
+                <option value="photobooth">Photo Booth</option>
+              </select>
+              <button type="button" class="btn btn-outline btn-xs" id="btn-complete-all-yearbooks">Tandai Semua Yearbook Selesai</button>
+            </div>
           </div>
 
           <div class="owner-table-wrap">
